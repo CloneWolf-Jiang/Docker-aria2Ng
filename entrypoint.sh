@@ -1,0 +1,179 @@
+#!/bin/sh
+set -eu
+
+RPC_PORT=${RPC_PORT:-6800}
+LISTEN_PORT=${LISTEN_PORT:-6880}
+BT_PORT=${BT_PORT:-26881}
+BT_DHT_PORT=${BT_DHT_PORT:-26881}
+ENABLE_HTTPS=${ENABLE_HTTPS:-false}
+CERT_FILE=${CERT_FILE:-}
+KEY_FILE=${KEY_FILE:-}
+case "$CERT_FILE" in /*|'') ;; *) CERT_FILE="$PWD/$CERT_FILE" ;; esac
+case "$KEY_FILE" in /*|'') ;; *) KEY_FILE="$PWD/$KEY_FILE" ;; esac
+
+for name in RPC_PORT LISTEN_PORT BT_PORT BT_DHT_PORT; do
+    case "$name" in
+        RPC_PORT) value=$RPC_PORT ;;
+        LISTEN_PORT) value=$LISTEN_PORT ;;
+        BT_PORT) value=$BT_PORT ;;
+        BT_DHT_PORT) value=$BT_DHT_PORT ;;
+    esac
+    case "$value" in
+        ''|*[!0-9]*) echo "Invalid $name: $value" >&2; exit 1 ;;
+    esac
+    if [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
+        echo "Invalid $name: $value" >&2
+        exit 1
+    fi
+done
+case "$ENABLE_HTTPS" in
+    true|false) ;;
+    *) echo "Invalid ENABLE_HTTPS: $ENABLE_HTTPS (expected true or false)" >&2; exit 1 ;;
+esac
+
+umask 077
+mkdir -p /config/Aria2 /config/AriaNg /downloads
+secret_file=/config/Aria2/rpc.secret
+secret_marker=/config/Aria2/rpc.secret.logged
+generated_secret=false
+if [ -z "${RPC_SECRET:-}" ]; then
+    if [ ! -s "$secret_file" ]; then
+        openssl rand -hex 32 > "$secret_file"
+        rm -f "$secret_marker"
+    fi
+    chmod 600 "$secret_file"
+    RPC_SECRET=$(cat "$secret_file")
+    generated_secret=true
+fi
+cr=$(printf '\r')
+case "$RPC_SECRET" in
+    *'
+'*|*"$cr"*) echo "RPC_SECRET must not contain newlines" >&2; exit 1 ;;
+esac
+trimmed_secret=$(printf '%s' "$RPC_SECRET" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+if [ "$RPC_SECRET" != "$trimmed_secret" ]; then
+    echo "RPC_SECRET must not start or end with whitespace (Aria2 trims configuration values)" >&2
+    exit 1
+fi
+
+touch /config/Aria2/session
+cat > /config/Aria2/aria2.conf <<EOF
+dir=/downloads
+enable-rpc=true
+rpc-listen-all=true
+rpc-listen-port=$RPC_PORT
+rpc-secret=$RPC_SECRET
+continue=true
+input-file=/config/Aria2/session
+save-session=/config/Aria2/session
+save-session-interval=30
+listen-port=$BT_PORT
+dht-listen-port=$BT_DHT_PORT
+dht-file-path=/config/Aria2/dht.dat
+dht-file-path6=/config/Aria2/dht6.dat
+EOF
+chmod 600 /config/Aria2/aria2.conf
+
+tls_config=
+if [ "$ENABLE_HTTPS" = true ]; then
+    missing=false
+    if [ -z "$CERT_FILE" ] || [ ! -f "$CERT_FILE" ]; then
+        echo "HTTPS certificate file not found: ${CERT_FILE:-<not set>}; falling back to HTTP" >&2
+        missing=true
+    fi
+    if [ -z "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then
+        echo "HTTPS private key file not found: ${KEY_FILE:-<not set>}; falling back to HTTP" >&2
+        missing=true
+    fi
+    if [ "$missing" = false ]; then
+        case "$CERT_FILE$KEY_FILE" in
+            *'
+'*|*"$cr"*) echo "Certificate paths must not contain newlines" >&2; exit 1 ;;
+        esac
+        cert_escaped=$(printf '%s' "$CERT_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
+        key_escaped=$(printf '%s' "$KEY_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
+        tls_config="ssl_certificate \"$cert_escaped\"; ssl_certificate_key \"$key_escaped\";"
+    fi
+fi
+
+listen_options=
+web_scheme=http
+if [ -n "$tls_config" ]; then
+    listen_options=ssl
+    web_scheme=https
+fi
+cat > /config/AriaNg/nginx.conf <<EOF
+pid /run/nginx.pid;
+error_log /dev/stderr warn;
+events { worker_connections 1024; }
+http {
+    include /etc/nginx/mime.types;
+    access_log /dev/stdout;
+    server {
+        listen $LISTEN_PORT $listen_options;
+        $tls_config
+        root /usr/share/ariang;
+        index index.html;
+        location /jsonrpc {
+            proxy_pass http://127.0.0.1:$RPC_PORT/jsonrpc;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host \$host;
+            proxy_read_timeout 1h;
+        }
+    }
+}
+EOF
+
+nginx -t -c /config/AriaNg/nginx.conf
+aria_pid=
+nginx_pid=
+cleanup() {
+    trap - TERM INT
+    [ -z "$nginx_pid" ] || kill -TERM "$nginx_pid" 2>/dev/null || true
+    [ -z "$aria_pid" ] || kill -TERM "$aria_pid" 2>/dev/null || true
+    [ -z "$nginx_pid" ] || wait "$nginx_pid" 2>/dev/null || true
+    [ -z "$aria_pid" ] || wait "$aria_pid" 2>/dev/null || true
+}
+trap 'exit 0' TERM INT
+trap cleanup EXIT
+
+aria2c --conf-path=/config/Aria2/aria2.conf &
+aria_pid=$!
+nginx -c /config/AriaNg/nginx.conf -g 'daemon off;' &
+nginx_pid=$!
+
+request=$(jq -nc --arg secret "token:$RPC_SECRET" \
+    '{jsonrpc:"2.0",id:"startup",method:"aria2.getVersion",params:[$secret]}')
+ready=false
+for attempt in $(seq 1 30); do
+    if ! kill -0 "$aria_pid" 2>/dev/null || ! kill -0 "$nginx_pid" 2>/dev/null; then
+        echo "Aria2 or AriaNg web server exited during startup" >&2
+        exit 1
+    fi
+    if response=$(curl -fsS --max-time 1 -H 'Content-Type: application/json' \
+        --data "$request" "http://127.0.0.1:$RPC_PORT/jsonrpc" 2>/dev/null) &&
+        printf '%s' "$response" | jq -e '.id == "startup" and .result.version != null' >/dev/null &&
+        response=$(curl -fsSk --max-time 1 -H 'Content-Type: application/json' \
+            --data "$request" "$web_scheme://127.0.0.1:$LISTEN_PORT/jsonrpc" 2>/dev/null) &&
+        printf '%s' "$response" | jq -e '.id == "startup" and .result.version != null' >/dev/null; then
+        ready=true
+        break
+    fi
+    sleep 1
+done
+if [ "$ready" != true ]; then
+    echo "Aria2 RPC did not become ready" >&2
+    exit 1
+fi
+if [ "$generated_secret" = true ] && [ ! -f "$secret_marker" ]; then
+    echo "Generated RPC_SECRET: $RPC_SECRET"
+    touch "$secret_marker"
+fi
+echo "Aria2 and AriaNg started successfully"
+while kill -0 "$aria_pid" 2>/dev/null && kill -0 "$nginx_pid" 2>/dev/null; do
+    sleep 1
+done
+echo "Aria2 or AriaNg web server exited unexpectedly" >&2
+exit 1
