@@ -2,8 +2,71 @@
 
 构建镜像时从 Aria2 和 AriaNg 官方 GitHub 仓库获取最新正式版本。AriaNg 是独立的网页前端，不包含 Aria2。
 
+## 🚀 本地构建准备
+
+确保已安装 Docker，且当前用户有权使用 Docker daemon。以下示例假设仓库克隆在 `/Docker-aria2Ng`；如果位置不同，请相应修改路径。
+
+构建时会查询 GitHub API。匿名请求可能因请求次数限制返回 403；也可能有其他原因。可以创建仅用于读取公开信息的 Fine-grained token，并通过 BuildKit secret 传入，以使用认证请求。
+
+### 🔑 创建 Fine-grained token
+
+1. 登录 GitHub，点击右上角头像 → **Settings** → 左侧底部 **Developer settings** → **Personal access tokens** → **Fine-grained tokens**，点击 **Generate new token**。也可以直接打开 [Fine-grained tokens 页面](https://github.com/settings/personal-access-tokens)。
+2. 在 **Token name** 填写名称，例如 `aria2ng-build`；**Expiration** 选择合适的有效期；**Description** 可填写用途。
+3. **Resource owner** 选择自己的账号。在 **Repository access** 中选择 **Public Repositories (read-only)**（仅公开仓库），无需选择或授权自己的私有仓库。Fine-grained token 默认可以只读访问 GitHub 的公开仓库。
+4. **Permissions** 中无需额外授予权限：如果页面显示 **Metadata: Read-only** 且无法取消，保持默认即可；其他仓库、组织和账号权限均不选择。无需勾选 `Contents` 或任何写入权限。
+5. 点击 **Generate token**，复制生成的令牌并妥善保存。页面关闭后不能再次查看令牌；过期或泄露时请重新生成或撤销。
+
+> 🔒 令牌相当于密码：不要发给他人、提交到仓库、写入 Dockerfile 或构建参数。下面使用 BuildKit secret 临时挂载令牌，不将其作为镜像配置保存。
+
+### ⚙️ 配置令牌并构建
+
+以下两种配置方式**任选一种**，之后再选择使用或不使用 `build.sh`。命令在服务器终端执行；`UPSTREAM_GITHUB_TOKEN` 只是下面示例使用的环境变量名，`build.sh` 不会自动读取它，必须通过 `--secret` 显式传入。
+
+#### 方式一：明文配置（不推荐）
+
+将占位内容替换为自己的令牌：
+
 ```sh
-sh build.sh
+export UPSTREAM_GITHUB_TOKEN='在这里粘贴你的令牌'
+```
+
+⚠️ 令牌会显示在终端，并可能被 shell 历史记录或终端录制保存；请仅在了解风险时使用。
+
+#### 方式二：隐藏输入（推荐）
+
+在 **Bash** 终端运行下面的命令，提示后粘贴令牌并按回车；输入不会显示，也不会作为命令写入 shell 历史：
+
+```bash
+read -r -s -p '请输入 GitHub Token: ' UPSTREAM_GITHUB_TOKEN
+echo
+export UPSTREAM_GITHUB_TOKEN
+```
+
+如果输入为空，请重新执行。环境变量只在当前终端及其子进程中有效；关闭终端后再次构建，需要重新配置。不要开启 `set -x`，也不要打印变量值。
+
+#### 🛠️ 使用 build.sh
+
+```sh
+sh /Docker-aria2Ng/Dockerfile/build.sh --secret id=github_token,env=UPSTREAM_GITHUB_TOKEN
+```
+
+#### 🐳 不使用 build.sh
+
+直接使用 Buildx 构建并加载本地镜像：
+
+```sh
+docker buildx build --pull --no-cache --load \
+  --secret id=github_token,env=UPSTREAM_GITHUB_TOKEN \
+  -t clonewolf/aria2ng:latest /Docker-aria2Ng/Dockerfile
+```
+
+两条构建命令均可配合上面的明文或隐藏输入方式使用。构建结束后可执行 `unset UPSTREAM_GITHUB_TOKEN` 清除当前终端中的变量；若使用 `sudo`，环境变量默认可能不会传递，请确保构建命令能读取该变量，或使用下述令牌文件方式。
+
+也可以将令牌存入仅当前用户可读、位于仓库外的文件，并将参数替换为 `--secret id=github_token,src=/令牌文件路径`。不要将令牌文件放进构建上下文。未提供令牌时仍可直接运行 `sh /Docker-aria2Ng/Dockerfile/build.sh`，但会使用匿名请求。
+
+## 📦 启动容器
+
+```sh
 docker run -d --name aria2ng \
   -p 6880:6880 -p 6800:6800 \
   -p 26881:26881/tcp -p 26881:26881/udp \
@@ -11,11 +74,9 @@ docker run -d --name aria2ng \
   clonewolf/aria2ng
 ```
 
-`build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh build.sh --progress=plain`。
+`build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh /Docker-aria2Ng/Dockerfile/build.sh --progress=plain`。
 
-镜像名称统一在 `build.sh` 的 `IMAGE_NAME` 中设置，可用 `sh build.sh --print-image-name` 查看。Actions 和集成测试默认读取该名称；修改后运行容器时也应使用新名称。
-
-本地构建默认匿名查询 GitHub，可能受 API 请求次数限制。需要认证时，可将 GitHub 令牌保存到仅当前用户可读的文件，并运行 `sh build.sh --secret id=github_token,src=/令牌文件路径`。令牌通过 BuildKit 临时挂载，不会写入镜像。
+镜像名称统一在 `build.sh` 的 `IMAGE_NAME` 中设置，可用 `sh /Docker-aria2Ng/Dockerfile/build.sh --print-image-name` 查看。Actions 和集成测试默认读取该名称；修改后运行容器时也应使用新名称。
 
 在 GitHub Actions 中手动运行“构建镜像”，成功后按 Aria2 和 AriaNg 版本创建 Release（例如 `aria2-1.37.0-ariang-1.3.15`），附带 Linux amd64 镜像压缩包。两个版本均相同时会覆盖已有 Release 的镜像附件和说明；构建源码提交记录在 Release 说明中。工作流会检查镜像中的 Aria2 版本和 AriaNg 文件与查询到的官方最新版一致，不一致时停止发布。下载后运行 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像，再按上述命令启动。
 
