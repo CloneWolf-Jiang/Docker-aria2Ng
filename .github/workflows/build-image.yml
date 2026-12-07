@@ -1,0 +1,36 @@
+name: 构建镜像
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 构建镜像
+        run: sudo -H sh ./build.sh --progress=plain
+
+      - name: 导出镜像
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo docker image save CloneWolf/aria2ng:latest | gzip -c > aria2ng-linux-amd64.tar.gz
+
+      - name: 发布镜像
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" aria2ng-linux-amd64.tar.gz \
+            --target "$GITHUB_SHA" \
+            --title "镜像构建 ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --notes '使用 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像。'

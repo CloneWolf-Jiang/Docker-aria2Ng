@@ -8,10 +8,12 @@ docker run -d --name aria2ng \
   -p 6880:6880 -p 6800:6800 \
   -p 26881:26881/tcp -p 26881:26881/udp \
   -v "$PWD/config:/config" -v "$PWD/downloads:/downloads" \
-  docker-aria2ng
+  CloneWolf/aria2ng
 ```
 
 `build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh build.sh --progress=plain`。
+
+在 GitHub Actions 中手动运行“构建镜像”，成功后会创建独立的 Release，附带 Linux amd64 镜像压缩包。下载后运行 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像，再按上述命令启动。
 
 使用 `docker logs aria2ng` 查看首次成功启动时自动生成的 RPC 密钥。密钥保存在 `/config/Aria2/rpc.secret`，重建容器时复用；请妥善保护配置目录。也可在创建容器时通过 `-e RPC_SECRET=...` 指定密钥，指定值优先于已保存的自动生成密钥。由于 Aria2 会裁剪配置值，密钥不能以空白字符开头或结尾，也不能包含换行符。不要将密钥写入镜像。
 
@@ -34,4 +36,4 @@ docker run -d --name aria2ng \
 
 RPC 端口本身是未加密的 HTTP/WebSocket，HTTPS 只保护网页端口上的代理连接。RPC 密钥不提供传输加密；不需要直接访问 RPC 时，请不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
 
-构建后可运行 `sh tests/integration.sh docker-aria2ng` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。
+构建后可运行 `sh tests/integration.sh CloneWolf/aria2ng` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。
