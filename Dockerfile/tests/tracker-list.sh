@@ -43,9 +43,12 @@ export MODE=retry CONTENT='## Trackers
 - [HTTPS tracker](https://other.example/announce)
 
 udp://tracker.example:1234/announce'
-result=$(sh "$script" https://example.test/list "$base")
+result=$(sh "$script" https://example.test/list "$base" 2>"$test_dir/tracker-stderr")
 test "$(cat "$CALLS")" = 2
 test "$result" = 'https://other.example/announce,udp://tracker.example:1234/announce'
+grep -Fq '🔄 正在下载 Tracker 列表（第 1 次尝试）' "$test_dir/tracker-stderr"
+grep -Fq '⚠️ Tracker 列表下载失败（第 1 次尝试）' "$test_dir/tracker-stderr"
+grep -Fq '✅ Tracker 列表更新成功' "$test_dir/tracker-stderr"
 test "$(cat "$base")" = "$result"
 test ! -e "$base.tmp"
 test "$(sort -u "$OUTPUTS" | wc -l)" -eq 1

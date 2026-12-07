@@ -40,6 +40,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 for attempt in 1 2; do
+    echo "🔄 正在下载 Tracker 列表（第 $attempt 次尝试）" >&2
     if curl -fsSL --proto '=http,https' --proto-redir '=http,https' \
         --max-time 5 --max-filesize 1048576 -o "$file" -- "$url"; then
         if trackers=$(normalize "$file"); then

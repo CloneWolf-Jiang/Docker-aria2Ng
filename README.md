@@ -23,6 +23,8 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 
 使用 `docker logs aria2ng` 查看中文启动日志及首次成功启动时的“已生成 RPC_SECRET”密钥。密钥保存在 `/config/Aria2/rpc.secret`，重建容器时复用；请妥善保护配置目录和容器日志。也可在创建容器时通过 `-e RPC_SECRET=...` 指定密钥，指定值优先于已保存的自动生成密钥。由于 Aria2 会裁剪配置值，密钥不能以空白字符开头或结尾，也不能包含换行符。不要将密钥写入镜像。
 
+`docker logs -f aria2ng` 可持续查看 Tracker 更新、文件回收和完成归档等节点日志。镜像构建日志则显示在运行 `Dockerfile/build.sh` 的终端。
+
 浏览器打开 `http://服务器地址:6880/`，在 AriaNg 的 RPC 设置中填写密钥，并将 RPC 地址配置为同一服务器的 RPC 端口（默认 `6800`）及 `/jsonrpc` 路径。RPC 由 Aria2 直接提供，网页服务不再代理。RPC 默认使用 HTTP/WS 协议；启用 WSS（见下）后需改用 HTTPS/WSS 协议。HTTPS 页面只能使用 HTTPS 或 WSS 的 RPC。
 
 | 环境变量 | 默认值 | 说明 |

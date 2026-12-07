@@ -85,6 +85,11 @@ docker logs "$name" 2>&1 | grep -Fq '正在生成配置：网页 http/6880，RPC
 docker logs "$name" 2>&1 | grep -Fq '正在等待 RPC 和网页服务就绪'
 docker exec "$name" curl -fsS http://127.0.0.1:6880/ >/dev/null
 
+docker exec "$name" sh -c 'printf old > /downloads/recycle/hook-conflict; printf new > /downloads/hook-conflict'
+hook_warning=$(docker exec "$name" /usr/local/bin/download-hook-recycle test 1 /downloads/hook-conflict 2>&1)
+printf '%s\n' "$hook_warning" | grep -Fq '⚠️ 目标已存在，未移动 /downloads/hook-conflict：/downloads/recycle/hook-conflict'
+docker exec "$name" sh -c 'test "$(cat /downloads/recycle/hook-conflict)" = old && test "$(cat /downloads/hook-conflict)" = new'
+
 # With updates disabled, a manually maintained list remains untouched.
 docker exec "$name" sh -c 'printf "%s\n" \
     "# manually maintained" \
@@ -127,6 +132,8 @@ docker exec "$source_name" grep -Fxq \
 docker exec "$source_name" grep -Fxq \
     'https://other.example/announce,udp://tracker.example:1234/announce' \
     /config/Aria2/best_aria2.txt
+docker logs "$source_name" 2>&1 | grep -Fq '🔄 正在下载 Tracker 列表（第 1 次尝试）'
+docker logs "$source_name" 2>&1 | grep -Fq '✅ Tracker 列表更新成功'
 if docker logs "$source_name" 2>&1 | grep -q '更新失败，使用本地基础 Tracker 列表'; then
     echo "Expected the downloaded tracker list to be used" >&2
     exit 1
@@ -157,6 +164,15 @@ for attempt in $(seq 1 30); do
 done
 docker exec "$name" test -s /downloads/recycle/recycle-test.bin
 docker exec "$name" test -f /downloads/recycle/recycle-test.bin.aria2
+for attempt in $(seq 1 30); do
+    if docker logs "$name" 2>&1 | grep -Fq '📦 下载文件已移至：/downloads/recycle/recycle-test.bin' &&
+        docker logs "$name" 2>&1 | grep -Fq '📄 续传控制文件已移至：/downloads/recycle/recycle-test.bin.aria2'; then
+        break
+    fi
+    sleep 1
+done
+docker logs "$name" 2>&1 | grep -Fq '📦 下载文件已移至：/downloads/recycle/recycle-test.bin'
+docker logs "$name" 2>&1 | grep -Fq '📄 续传控制文件已移至：/downloads/recycle/recycle-test.bin.aria2'
 
 # Slow a real download so a normal stop must save an unfinished task and its
 # .aria2 control file; the source remains available after restarting.
@@ -201,6 +217,13 @@ done
 test "$completed" = true
 docker exec "$name" sh -c \
     'test "$(sha256sum /downloads/completed/integration.bin | cut -d " " -f 1)" = "$(sha256sum /usr/share/ariang/integration.bin | cut -d " " -f 1)"'
+for attempt in $(seq 1 30); do
+    if docker logs "$name" 2>&1 | grep -Fq '📦 下载文件已移至：/downloads/completed/integration.bin'; then
+        break
+    fi
+    sleep 1
+done
+docker logs "$name" 2>&1 | grep -Fq '📦 下载文件已移至：/downloads/completed/integration.bin'
 docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
 
@@ -239,6 +262,8 @@ docker rm "$name" >/dev/null
 start -e BT_List_FILE=http://127.0.0.1:1/trackers
 ready 6800 http
 docker exec "$name" test -s /config/Aria2/best_aria2.txt
+docker logs "$name" 2>&1 | grep -Fq '⚠️ Tracker 列表下载失败（第 1 次尝试）'
+docker logs "$name" 2>&1 | grep -Fq '⚠️ Tracker 列表下载失败（第 2 次尝试）'
 docker logs "$name" 2>&1 | grep -q '更新失败，使用本地基础 Tracker 列表'
 docker exec "$name" grep -Eq '^bt-tracker=(http|https|udp)://' /config/Aria2/aria2.conf
 docker exec "$name" cmp /config/Aria2/best_aria2.txt \
