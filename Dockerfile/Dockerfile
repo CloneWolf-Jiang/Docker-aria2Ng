@@ -48,7 +48,10 @@ RUN apk add --no-cache ca-certificates c-ares curl jq libgcc libssh2 libstdc++ \
 COPY --from=build /usr/local/bin/aria2c /usr/local/bin/aria2c
 COPY --from=build /ariang /usr/share/ariang
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh
+COPY download-hook.sh /usr/local/bin/download-hook.sh
+RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/download-hook.sh && \
+    ln -s download-hook.sh /usr/local/bin/download-hook-complete && \
+    ln -s download-hook.sh /usr/local/bin/download-hook-recycle
 
 VOLUME ["/config", "/downloads"]
 EXPOSE 6880/tcp 6800/tcp 26881/tcp 26881/udp

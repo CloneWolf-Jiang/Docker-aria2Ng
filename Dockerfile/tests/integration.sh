@@ -61,10 +61,42 @@ rpc() {
 
 start
 ready 6800 http
+docker exec "$name" test -d /downloads/recycle
+docker exec "$name" test -d /downloads/completed
+docker exec "$name" grep -Fxq 'continue=true' /config/Aria2/aria2.conf
+docker exec "$name" grep -Fxq 'on-download-stop=/usr/local/bin/download-hook-recycle' \
+    /config/Aria2/aria2.conf
+docker exec "$name" grep -Fxq 'on-download-complete=/usr/local/bin/download-hook-complete' \
+    /config/Aria2/aria2.conf
 secret=$(docker exec "$name" cat /config/Aria2/rpc.secret)
 test -n "$secret"
 docker logs "$name" 2>&1 | grep -Fq "Generated RPC_SECRET: $secret"
 docker exec "$name" curl -fsS http://127.0.0.1:6880/ >/dev/null
+
+# Removing an active task recycles its partial data and aria2 control file.
+docker exec "$name" dd if=/dev/zero of=/usr/share/ariang/recycle-test.bin bs=1048576 count=16 2>/dev/null
+recycle_request=$(docker exec "$name" jq -nc --arg token "token:$secret" \
+    '{jsonrpc:"2.0",id:"recycle-add",method:"aria2.addUri",params:[$token,["http://127.0.0.1:6880/recycle-test.bin"],{"max-download-limit":"32K"}]}')
+recycle_gid=$(rpc "$recycle_request" 6800 | docker exec -i "$name" jq -er '.result')
+recycle_request=$(docker exec "$name" jq -nc --arg token "token:$secret" --arg gid "$recycle_gid" \
+    '{jsonrpc:"2.0",id:"recycle-remove",method:"aria2.forceRemove",params:[$token,$gid]}')
+for attempt in $(seq 1 30); do
+    if docker exec "$name" test -f /downloads/recycle-test.bin.aria2; then
+        break
+    fi
+    sleep 1
+done
+docker exec "$name" test -f /downloads/recycle-test.bin.aria2
+rpc "$recycle_request" 6800 | docker exec -i "$name" jq -e --arg gid "$recycle_gid" \
+    '.result == $gid' >/dev/null
+for attempt in $(seq 1 30); do
+    if docker exec "$name" test -s /downloads/recycle/recycle-test.bin; then
+        break
+    fi
+    sleep 1
+done
+docker exec "$name" test -s /downloads/recycle/recycle-test.bin
+docker exec "$name" test -f /downloads/recycle/recycle-test.bin.aria2
 
 # Slow a real download so a normal stop must save an unfinished task and its
 # .aria2 control file; the source remains available after restarting.
@@ -108,7 +140,7 @@ for attempt in $(seq 1 60); do
 done
 test "$completed" = true
 docker exec "$name" sh -c \
-    'test "$(sha256sum /downloads/integration.bin | cut -d " " -f 1)" = "$(sha256sum /usr/share/ariang/integration.bin | cut -d " " -f 1)"'
+    'test "$(sha256sum /downloads/completed/integration.bin | cut -d " " -f 1)" = "$(sha256sum /usr/share/ariang/integration.bin | cut -d " " -f 1)"'
 docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
 
@@ -119,6 +151,27 @@ if docker logs "$name" 2>&1 | grep -q 'Generated RPC_SECRET:'; then
     echo "Generated secret was logged again after recreation" >&2
     exit 1
 fi
+docker exec "$name" touch /downloads/recycle/preserve-me /downloads/completed/preserve-me
+docker stop -t 20 "$name" >/dev/null
+docker rm "$name" >/dev/null
+
+start -e ENABLE_RECYCLE=false -e ENABLE_COMPLETED=false -e ENABLE_RESUME=false
+ready 6800 http
+docker exec "$name" test -f /downloads/recycle/preserve-me
+docker exec "$name" test -f /downloads/completed/preserve-me
+docker exec "$name" grep -Fxq 'continue=false' /config/Aria2/aria2.conf
+if docker exec "$name" grep -Eq '^on-download-(stop|complete)=' /config/Aria2/aria2.conf; then
+    echo "Disabled download features must not be configured" >&2
+    exit 1
+fi
+docker exec "$name" rm -rf /downloads/recycle /downloads/completed
+docker stop -t 20 "$name" >/dev/null
+docker rm "$name" >/dev/null
+
+start
+ready 6800 http
+docker exec "$name" test -d /downloads/recycle
+docker exec "$name" test -d /downloads/completed
 docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
 

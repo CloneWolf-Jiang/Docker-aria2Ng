@@ -7,6 +7,9 @@ BT_PORT=${BT_PORT:-26881}
 BT_DHT_PORT=${BT_DHT_PORT:-26881}
 ENABLE_HTTPS=${ENABLE_HTTPS:-false}
 ENABLE_WSS=${ENABLE_WSS:-false}
+ENABLE_RECYCLE=${ENABLE_RECYCLE:-true}
+ENABLE_COMPLETED=${ENABLE_COMPLETED:-true}
+ENABLE_RESUME=${ENABLE_RESUME:-true}
 CERT_FILE=${CERT_FILE:-}
 KEY_FILE=${KEY_FILE:-}
 case "$CERT_FILE" in /*|'') ;; *) CERT_FILE="$PWD/$CERT_FILE" ;; esac
@@ -35,9 +38,22 @@ case "$ENABLE_WSS" in
     true|false) ;;
     *) echo "Invalid ENABLE_WSS: $ENABLE_WSS (expected true or false)" >&2; exit 1 ;;
 esac
+for name in ENABLE_RECYCLE ENABLE_COMPLETED ENABLE_RESUME; do
+    case "$name" in
+        ENABLE_RECYCLE) value=$ENABLE_RECYCLE ;;
+        ENABLE_COMPLETED) value=$ENABLE_COMPLETED ;;
+        ENABLE_RESUME) value=$ENABLE_RESUME ;;
+    esac
+    case "$value" in
+        true|false) ;;
+        *) echo "Invalid $name: $value (expected true or false)" >&2; exit 1 ;;
+    esac
+done
 
 umask 077
 mkdir -p /config/Aria2 /config/AriaNg /downloads
+[ "$ENABLE_RECYCLE" != true ] || mkdir -p /downloads/recycle
+[ "$ENABLE_COMPLETED" != true ] || mkdir -p /downloads/completed
 secret_file=/config/Aria2/rpc.secret
 secret_marker=/config/Aria2/rpc.secret.logged
 generated_secret=false
@@ -111,13 +127,22 @@ rpc-certificate=$CERT_FILE
 rpc-private-key=$KEY_FILE"
 fi
 touch /config/Aria2/session
+download_hooks=
+if [ "$ENABLE_COMPLETED" = true ]; then
+download_hooks="$download_hooks
+on-download-complete=/usr/local/bin/download-hook-complete"
+fi
+if [ "$ENABLE_RECYCLE" = true ]; then
+download_hooks="$download_hooks
+on-download-stop=/usr/local/bin/download-hook-recycle"
+fi
 cat > /config/Aria2/aria2.conf <<EOF
 dir=/downloads
 enable-rpc=true
 rpc-listen-all=true
 rpc-listen-port=$RPC_PORT
 rpc-secret=$RPC_SECRET
-continue=true
+continue=$ENABLE_RESUME
 input-file=/config/Aria2/session
 save-session=/config/Aria2/session
 save-session-interval=30
@@ -126,6 +151,7 @@ dht-listen-port=$BT_DHT_PORT
 dht-file-path=/config/Aria2/dht.dat
 dht-file-path6=/config/Aria2/dht6.dat
 $aria_tls
+$download_hooks
 EOF
 chmod 600 /config/Aria2/aria2.conf
 
@@ -150,6 +176,7 @@ aria_pid=
 nginx_pid=
 cleanup() {
     trap - TERM INT
+    touch /run/aria2ng-shutting-down
     [ -z "$nginx_pid" ] || kill -TERM "$nginx_pid" 2>/dev/null || true
     [ -z "$aria_pid" ] || kill -TERM "$aria_pid" 2>/dev/null || true
     [ -z "$nginx_pid" ] || wait "$nginx_pid" 2>/dev/null || true

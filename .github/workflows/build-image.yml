@@ -33,9 +33,9 @@ jobs:
           token_file=$(mktemp "$RUNNER_TEMP/github-token.XXXXXX")
           trap 'rm -f "$token_file"' EXIT
           printf '%s' "$UPSTREAM_GITHUB_TOKEN" > "$token_file"
-          image_name=$(sh ./build.sh --print-image-name)
+          image_name=$(sh ./Dockerfile/build.sh --print-image-name)
           echo "name=$image_name" >> "$GITHUB_OUTPUT"
-          sudo -H sh ./build.sh --progress=plain --secret "id=github_token,src=$token_file"
+          sudo -H sh ./Dockerfile/build.sh --progress=plain --secret "id=github_token,src=$token_file"
 
       - name: 获取并验证上游版本
         id: versions
