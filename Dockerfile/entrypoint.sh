@@ -5,6 +5,7 @@ RPC_PORT=${RPC_PORT:-6800}
 LISTEN_PORT=${LISTEN_PORT:-6880}
 BT_PORT=${BT_PORT:-26881}
 BT_DHT_PORT=${BT_DHT_PORT:-26881}
+BT_List_FILE=${BT_List_FILE:-https://cf.trackerslist.com/best_aria2.txt}
 ENABLE_HTTPS=${ENABLE_HTTPS:-false}
 ENABLE_WSS=${ENABLE_WSS:-false}
 ENABLE_RECYCLE=${ENABLE_RECYCLE:-true}
@@ -52,6 +53,10 @@ done
 
 umask 077
 mkdir -p /config/Aria2 /config/AriaNg /downloads
+if [ ! -f /config/Aria2/best_aria2.txt ]; then
+    cp /usr/share/aria2ng/best_aria2.txt /config/Aria2/best_aria2.txt
+fi
+bt_trackers=$(/usr/local/bin/tracker-list.sh "$BT_List_FILE" /config/Aria2/best_aria2.txt)
 [ "$ENABLE_RECYCLE" != true ] || mkdir -p /downloads/recycle
 [ "$ENABLE_COMPLETED" != true ] || mkdir -p /downloads/completed
 secret_file=/config/Aria2/rpc.secret
@@ -127,6 +132,7 @@ rpc-certificate=$CERT_FILE
 rpc-private-key=$KEY_FILE"
 fi
 touch /config/Aria2/session
+rm -f /run/aria2ng-shutting-down
 download_hooks=
 if [ "$ENABLE_COMPLETED" = true ]; then
 download_hooks="$download_hooks
@@ -150,6 +156,7 @@ listen-port=$BT_PORT
 dht-listen-port=$BT_DHT_PORT
 dht-file-path=/config/Aria2/dht.dat
 dht-file-path6=/config/Aria2/dht6.dat
+bt-tracker=$bt_trackers
 $aria_tls
 $download_hooks
 EOF

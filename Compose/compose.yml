@@ -21,6 +21,7 @@ services:
       LISTEN_PORT: *listen_port
       BT_PORT: *bt_port
       BT_DHT_PORT: *bt_dht_port
+      BT_List_FILE: "https://cf.trackerslist.com/best_aria2.txt"
       CERT_FILE: *cert_file
       KEY_FILE: *key_file
       ENABLE_HTTPS: true

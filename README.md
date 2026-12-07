@@ -32,12 +32,15 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `LISTEN_PORT` | `6880` | AriaNg 网页端口 |
 | `BT_PORT` | `26881` | BitTorrent TCP 监听端口 |
 | `BT_DHT_PORT` | `26881` | BitTorrent DHT UDP 端口 |
+| `BT_List_FILE` | `https://cf.trackerslist.com/best_aria2.txt` | 每次启动下载的 Tracker 列表地址；设为 `false` 禁用 |
 | `ENABLE_HTTPS` | `false` | 设置为 `true` 启用网页 HTTPS |
 | `ENABLE_WSS` | `false` | 设置为 `true` 让 RPC 使用 HTTPS/WSS（网页仍按 `ENABLE_HTTPS` 决定） |
 | `CERT_FILE` | 无 | 容器内证书链文件的绝对路径 |
 | `KEY_FILE` | 无 | 容器内证书私钥文件的绝对路径 |
 
 修改端口时，同时调整 `docker run -p` 的容器端口。使用 HTTPS 或 WSS 时，将证书和私钥挂载到容器内并设置对应路径；任一文件不存在时会记录缺失路径并回退到 HTTP/WS。证书存在但无效时，启动会失败。
+
+`/config/Aria2/best_aria2.txt` 是基础及当前 Tracker 列表：首次启动时若该文件不存在，会从镜像复制仓库中的 `Dockerfile/best_aria2.txt`。每次启动时，`BT_List_FILE` 非 `false` 就会下载更新；每次最多等待 5 秒，下载失败或列表无有效地址时重试一次。成功后把提取并规范化的有效地址写回该文件，使之保持最新；失败则保留并使用文件现有内容。支持逗号/空白分隔、逐行 URL、项目符号和 Markdown 链接等常见格式，并剔除不支持的地址（如 WebSocket Tracker）。设置 `BT_List_FILE=false` 会完全跳过网络下载，只校验并使用该文件，方便手动维护，不会覆盖文件内容；文件缺失时会恢复镜像内列表。基础列表取自 [TrackersListCollection](https://github.com/XIU2/TrackersListCollection) 的 `best_aria2.txt`，按 GPL-3.0 发布；许可证随镜像保存在 `/usr/share/licenses/aria2ng/bt-tracker-LICENSE`。
 
 RPC 协议规则：
 - `ENABLE_HTTPS=true` 且 `CERT_FILE`、`KEY_FILE` 均有效：网页使用 HTTPS，RPC 使用 HTTPS/WSS，忽略 `ENABLE_WSS=false`。

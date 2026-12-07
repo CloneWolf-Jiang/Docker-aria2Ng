@@ -49,7 +49,11 @@ COPY --from=build /usr/local/bin/aria2c /usr/local/bin/aria2c
 COPY --from=build /ariang /usr/share/ariang
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY download-hook.sh /usr/local/bin/download-hook.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/download-hook.sh && \
+COPY tracker-list.sh /usr/local/bin/tracker-list.sh
+COPY best_aria2.txt /usr/share/aria2ng/best_aria2.txt
+COPY best_aria2.txt /config/Aria2/best_aria2.txt
+COPY bt-tracker-LICENSE /usr/share/licenses/aria2ng/bt-tracker-LICENSE
+RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/download-hook.sh /usr/local/bin/tracker-list.sh && \
     ln -s download-hook.sh /usr/local/bin/download-hook-complete && \
     ln -s download-hook.sh /usr/local/bin/download-hook-recycle
 

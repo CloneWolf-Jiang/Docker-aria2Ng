@@ -4,16 +4,19 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 image=${1:-$(sh "$script_dir/../build.sh" --print-image-name)}
 name="aria2ng-integration-$$"
+source_name="$name-source"
 config="$name-config"
 downloads="$name-downloads"
 
 if docker container inspect "$name" >/dev/null 2>&1 ||
+    docker container inspect "$source_name" >/dev/null 2>&1 ||
     docker volume inspect "$config" >/dev/null 2>&1 ||
     docker volume inspect "$downloads" >/dev/null 2>&1; then
     echo "Test resource name already exists: $name" >&2
     exit 1
 fi
 cleanup() {
+    docker rm -fv "$source_name" >/dev/null 2>&1 || true
     docker rm -f "$name" >/dev/null 2>&1 || true
     docker volume rm "$config" "$downloads" >/dev/null 2>&1 || true
 }
@@ -25,6 +28,7 @@ start() {
     docker run -d --name "$name" \
         --mount "type=volume,source=$config,target=/config" \
         --mount "type=volume,source=$downloads,target=/downloads" \
+        -e BT_List_FILE=false \
         "$@" "$image" >/dev/null
 }
 ready() {
@@ -61,6 +65,10 @@ rpc() {
 
 start
 ready 6800 http
+docker exec "$name" test -s /config/Aria2/best_aria2.txt
+expected_trackers=$(docker exec "$name" /usr/local/bin/tracker-list.sh false \
+    /config/Aria2/best_aria2.txt)
+docker exec "$name" grep -Fxq "bt-tracker=$expected_trackers" /config/Aria2/aria2.conf
 docker exec "$name" test -d /downloads/recycle
 docker exec "$name" test -d /downloads/completed
 docker exec "$name" grep -Fxq 'continue=true' /config/Aria2/aria2.conf
@@ -72,6 +80,54 @@ secret=$(docker exec "$name" cat /config/Aria2/rpc.secret)
 test -n "$secret"
 docker logs "$name" 2>&1 | grep -Fq "Generated RPC_SECRET: $secret"
 docker exec "$name" curl -fsS http://127.0.0.1:6880/ >/dev/null
+
+# With updates disabled, a manually maintained list remains untouched.
+docker exec "$name" sh -c 'printf "%s\n" \
+    "# manually maintained" \
+    "[manual tracker](udp://manual.example:999/announce)" \
+    > /config/Aria2/best_aria2.txt'
+manual_trackers='udp://manual.example:999/announce'
+docker restart "$name" >/dev/null
+ready 6800 http
+docker exec "$name" grep -Fxq "bt-tracker=$manual_trackers" /config/Aria2/aria2.conf
+docker exec "$name" grep -Fxq '[manual tracker](udp://manual.example:999/announce)' \
+    /config/Aria2/best_aria2.txt
+
+# A second container downloads a multiline list from the first one's web server.
+docker exec "$name" sh -c 'printf "%s\n\n%s\n" \
+    "udp://tracker.example:1234/announce" "https://other.example/announce" \
+    > /usr/share/ariang/tracker-test.txt'
+source_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+test -n "$source_ip"
+docker run -d --name "$source_name" --mount type=tmpfs,target=/config \
+    --mount type=tmpfs,target=/downloads \
+    -e "BT_List_FILE=http://$source_ip:6880/tracker-test.txt" "$image" >/dev/null
+source_ready=false
+for attempt in $(seq 1 30); do
+    if docker logs "$source_name" 2>&1 | grep -q 'Aria2 and AriaNg started successfully'; then
+        source_ready=true
+        break
+    fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$source_name")" != true ]; then
+        break
+    fi
+    sleep 1
+done
+if [ "$source_ready" != true ]; then
+    docker logs "$source_name" >&2
+    exit 1
+fi
+docker exec "$source_name" grep -Fxq \
+    'bt-tracker=https://other.example/announce,udp://tracker.example:1234/announce' \
+    /config/Aria2/aria2.conf
+docker exec "$source_name" grep -Fxq \
+    'https://other.example/announce,udp://tracker.example:1234/announce' \
+    /config/Aria2/best_aria2.txt
+if docker logs "$source_name" 2>&1 | grep -q 'Using bundled base tracker list'; then
+    echo "Expected the downloaded tracker list to be used" >&2
+    exit 1
+fi
+docker rm -f "$source_name" >/dev/null
 
 # Removing an active task recycles its partial data and aria2 control file.
 docker exec "$name" dd if=/dev/zero of=/usr/share/ariang/recycle-test.bin bs=1048576 count=16 2>/dev/null
@@ -172,6 +228,17 @@ start
 ready 6800 http
 docker exec "$name" test -d /downloads/recycle
 docker exec "$name" test -d /downloads/completed
+docker exec "$name" rm /config/Aria2/best_aria2.txt
+docker stop -t 20 "$name" >/dev/null
+docker rm "$name" >/dev/null
+
+start -e BT_List_FILE=http://127.0.0.1:1/trackers
+ready 6800 http
+docker exec "$name" test -s /config/Aria2/best_aria2.txt
+docker logs "$name" 2>&1 | grep -q 'Using bundled base tracker list'
+docker exec "$name" grep -Eq '^bt-tracker=(http|https|udp)://' /config/Aria2/aria2.conf
+docker exec "$name" cmp /config/Aria2/best_aria2.txt \
+    /usr/share/aria2ng/best_aria2.txt
 docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
 
