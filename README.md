@@ -23,7 +23,7 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 
 使用 `docker logs aria2ng` 查看首次成功启动时自动生成的 RPC 密钥。密钥保存在 `/config/Aria2/rpc.secret`，重建容器时复用；请妥善保护配置目录。也可在创建容器时通过 `-e RPC_SECRET=...` 指定密钥，指定值优先于已保存的自动生成密钥。由于 Aria2 会裁剪配置值，密钥不能以空白字符开头或结尾，也不能包含换行符。不要将密钥写入镜像。
 
-浏览器打开 `http://服务器地址:6880/`，在 AriaNg 的 RPC 设置中填写密钥，并将 RPC 地址配置为同一服务器、与网页相同的端口及 `/jsonrpc` 路径。网页服务会代理 HTTP 和 WebSocket RPC；HTTPS 页面必须使用 HTTPS 或 WSS 协议。
+浏览器打开 `http://服务器地址:6880/`，在 AriaNg 的 RPC 设置中填写密钥，并将 RPC 地址配置为同一服务器的 RPC 端口（默认 `6800`）及 `/jsonrpc` 路径。RPC 由 Aria2 直接提供，网页服务不再代理。RPC 默认使用 HTTP/WS 协议；启用 WSS（见下）后需改用 HTTPS/WSS 协议。HTTPS 页面只能使用 HTTPS 或 WSS 的 RPC。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -33,13 +33,21 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `BT_PORT` | `26881` | BitTorrent TCP 监听端口 |
 | `BT_DHT_PORT` | `26881` | BitTorrent DHT UDP 端口 |
 | `ENABLE_HTTPS` | `false` | 设置为 `true` 启用网页 HTTPS |
+| `ENABLE_WSS` | `false` | 设置为 `true` 让 RPC 使用 HTTPS/WSS（网页仍按 `ENABLE_HTTPS` 决定） |
 | `CERT_FILE` | 无 | 容器内证书链文件的绝对路径 |
 | `KEY_FILE` | 无 | 容器内证书私钥文件的绝对路径 |
 
-修改端口时，同时调整 `docker run -p` 的容器端口。启用 HTTPS 时，将证书和私钥挂载到容器内并设置对应路径；任一文件不存在时会记录缺失路径并回退到 HTTP。证书存在但无效时，启动会失败。
+修改端口时，同时调整 `docker run -p` 的容器端口。使用 HTTPS 或 WSS 时，将证书和私钥挂载到容器内并设置对应路径；任一文件不存在时会记录缺失路径并回退到 HTTP/WS。证书存在但无效时，启动会失败。
+
+RPC 协议规则：
+- `ENABLE_HTTPS=true` 且 `CERT_FILE`、`KEY_FILE` 均有效：网页使用 HTTPS，RPC 使用 HTTPS/WSS，忽略 `ENABLE_WSS=false`。
+- 未正确启用 HTTPS，但 `ENABLE_WSS=true` 且证书和私钥均有效：网页使用 HTTP，RPC 使用 HTTPS/WSS。
+- 其他情况：RPC 使用 HTTP/WS。
+
+启用 WSS 后，RPC 端口只接受加密连接。
 
 `/config/Aria2` 保存生成的 Aria2 配置、RPC 密钥、任务会话和 DHT 数据；`/config/AriaNg` 保存生成的网页服务器配置。配置文件由环境变量在每次启动时生成，请勿直接修改。`/downloads` 保存下载文件及其 `.aria2` 断点文件。任务会话每 30 秒和正常停止时保存；使用 Docker 正常停止容器后可在重启时继续未完成的任务。
 
-RPC 端口本身是未加密的 HTTP/WebSocket，HTTPS 只保护网页端口上的代理连接。RPC 密钥不提供传输加密；不需要直接访问 RPC 时，请不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
+未启用 WSS 时，RPC 端口是未加密的 HTTP/WebSocket，RPC 密钥不提供传输加密；需要公网访问 RPC 时请启用 WSS，不需要时不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
 
 构建后可运行 `sh tests/integration.sh` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。也可通过参数指定要测试的镜像。

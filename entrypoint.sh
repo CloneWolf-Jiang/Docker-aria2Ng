@@ -6,6 +6,7 @@ LISTEN_PORT=${LISTEN_PORT:-6880}
 BT_PORT=${BT_PORT:-26881}
 BT_DHT_PORT=${BT_DHT_PORT:-26881}
 ENABLE_HTTPS=${ENABLE_HTTPS:-false}
+ENABLE_WSS=${ENABLE_WSS:-false}
 CERT_FILE=${CERT_FILE:-}
 KEY_FILE=${KEY_FILE:-}
 case "$CERT_FILE" in /*|'') ;; *) CERT_FILE="$PWD/$CERT_FILE" ;; esac
@@ -29,6 +30,10 @@ done
 case "$ENABLE_HTTPS" in
     true|false) ;;
     *) echo "Invalid ENABLE_HTTPS: $ENABLE_HTTPS (expected true or false)" >&2; exit 1 ;;
+esac
+case "$ENABLE_WSS" in
+    true|false) ;;
+    *) echo "Invalid ENABLE_WSS: $ENABLE_WSS (expected true or false)" >&2; exit 1 ;;
 esac
 
 umask 077
@@ -56,6 +61,55 @@ if [ "$RPC_SECRET" != "$trimmed_secret" ]; then
     exit 1
 fi
 
+cert_valid=false
+if [ "$ENABLE_HTTPS" = true ] || [ "$ENABLE_WSS" = true ]; then
+    missing=false
+    if [ -z "$CERT_FILE" ] || [ ! -f "$CERT_FILE" ]; then
+        echo "TLS certificate file not found: ${CERT_FILE:-<not set>}; falling back to HTTP/WS" >&2
+        missing=true
+    fi
+    if [ -z "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then
+        echo "TLS private key file not found: ${KEY_FILE:-<not set>}; falling back to HTTP/WS" >&2
+        missing=true
+    fi
+    if [ "$missing" = false ]; then
+        case "$CERT_FILE$KEY_FILE" in
+            *'
+'*|*"$cr"*) echo "Certificate paths must not contain newlines" >&2; exit 1 ;;
+        esac
+        cert_valid=true
+    fi
+fi
+
+# Valid HTTPS settings also secure the RPC; ENABLE_WSS only secures the RPC.
+web_tls=false
+rpc_tls=false
+[ "$cert_valid" = true ] && [ "$ENABLE_HTTPS" = true ] && web_tls=true
+if [ "$web_tls" = true ] || { [ "$cert_valid" = true ] && [ "$ENABLE_WSS" = true ]; }; then
+    rpc_tls=true
+fi
+
+tls_config=
+if [ "$web_tls" = true ]; then
+    cert_escaped=$(printf '%s' "$CERT_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
+    key_escaped=$(printf '%s' "$KEY_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
+    tls_config="ssl_certificate \"$cert_escaped\"; ssl_certificate_key \"$key_escaped\";"
+fi
+
+listen_options=
+web_scheme=http
+rpc_scheme=http
+aria_tls=
+if [ "$web_tls" = true ]; then
+    listen_options=ssl
+    web_scheme=https
+fi
+if [ "$rpc_tls" = true ]; then
+    rpc_scheme=https
+    aria_tls="rpc-secure=true
+rpc-certificate=$CERT_FILE
+rpc-private-key=$KEY_FILE"
+fi
 touch /config/Aria2/session
 cat > /config/Aria2/aria2.conf <<EOF
 dir=/downloads
@@ -71,37 +125,10 @@ listen-port=$BT_PORT
 dht-listen-port=$BT_DHT_PORT
 dht-file-path=/config/Aria2/dht.dat
 dht-file-path6=/config/Aria2/dht6.dat
+$aria_tls
 EOF
 chmod 600 /config/Aria2/aria2.conf
 
-tls_config=
-if [ "$ENABLE_HTTPS" = true ]; then
-    missing=false
-    if [ -z "$CERT_FILE" ] || [ ! -f "$CERT_FILE" ]; then
-        echo "HTTPS certificate file not found: ${CERT_FILE:-<not set>}; falling back to HTTP" >&2
-        missing=true
-    fi
-    if [ -z "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then
-        echo "HTTPS private key file not found: ${KEY_FILE:-<not set>}; falling back to HTTP" >&2
-        missing=true
-    fi
-    if [ "$missing" = false ]; then
-        case "$CERT_FILE$KEY_FILE" in
-            *'
-'*|*"$cr"*) echo "Certificate paths must not contain newlines" >&2; exit 1 ;;
-        esac
-        cert_escaped=$(printf '%s' "$CERT_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
-        key_escaped=$(printf '%s' "$KEY_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')
-        tls_config="ssl_certificate \"$cert_escaped\"; ssl_certificate_key \"$key_escaped\";"
-    fi
-fi
-
-listen_options=
-web_scheme=http
-if [ -n "$tls_config" ]; then
-    listen_options=ssl
-    web_scheme=https
-fi
 cat > /config/AriaNg/nginx.conf <<EOF
 pid /run/nginx.pid;
 error_log /dev/stderr warn;
@@ -114,14 +141,6 @@ http {
         $tls_config
         root /usr/share/ariang;
         index index.html;
-        location /jsonrpc {
-            proxy_pass http://127.0.0.1:$RPC_PORT/jsonrpc;
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade \$http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_set_header Host \$host;
-            proxy_read_timeout 1h;
-        }
     }
 }
 EOF
@@ -152,12 +171,10 @@ for attempt in $(seq 1 30); do
         echo "Aria2 or AriaNg web server exited during startup" >&2
         exit 1
     fi
-    if response=$(curl -fsS --max-time 1 -H 'Content-Type: application/json' \
-        --data "$request" "http://127.0.0.1:$RPC_PORT/jsonrpc" 2>/dev/null) &&
+    if response=$(curl -fsSk --max-time 1 -H 'Content-Type: application/json' \
+        --data "$request" "$rpc_scheme://127.0.0.1:$RPC_PORT/jsonrpc" 2>/dev/null) &&
         printf '%s' "$response" | jq -e '.id == "startup" and .result.version != null' >/dev/null &&
-        response=$(curl -fsSk --max-time 1 -H 'Content-Type: application/json' \
-            --data "$request" "$web_scheme://127.0.0.1:$LISTEN_PORT/jsonrpc" 2>/dev/null) &&
-        printf '%s' "$response" | jq -e '.id == "startup" and .result.version != null' >/dev/null; then
+        curl -fsSk --max-time 1 -o /dev/null "$web_scheme://127.0.0.1:$LISTEN_PORT/" 2>/dev/null; then
         ready=true
         break
     fi

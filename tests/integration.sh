@@ -60,7 +60,7 @@ rpc() {
 }
 
 start
-ready 6880 http
+ready 6800 http
 secret=$(docker exec "$name" cat /config/Aria2/rpc.secret)
 test -n "$secret"
 docker logs "$name" 2>&1 | grep -Fq "Generated RPC_SECRET: $secret"
@@ -88,7 +88,7 @@ test "$progress" = true
 docker stop -t 20 "$name" >/dev/null
 test "$(docker inspect -f '{{.State.ExitCode}}' "$name")" -eq 0
 docker start "$name" >/dev/null
-ready 6880 http
+ready 6800 http
 test "$(docker exec "$name" cat /config/Aria2/rpc.secret)" = "$secret"
 test "$(docker logs "$name" 2>&1 | grep -c 'Generated RPC_SECRET:')" -eq 1
 rpc "$request" 6800 | docker exec -i "$name" jq -e --arg gid "$gid" \
@@ -113,7 +113,7 @@ docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
 
 start
-ready 6880 http
+ready 6800 http
 test "$(docker exec "$name" cat /config/Aria2/rpc.secret)" = "$secret"
 if docker logs "$name" 2>&1 | grep -q 'Generated RPC_SECRET:'; then
     echo "Generated secret was logged again after recreation" >&2
@@ -126,10 +126,14 @@ custom_secret='secret=#$ " with spaces'
 start -e "RPC_SECRET=$custom_secret" -e RPC_PORT=16800 -e LISTEN_PORT=16880 \
     -e BT_PORT=16881 -e BT_DHT_PORT=16882 -e ENABLE_HTTPS=true \
     -e CERT_FILE=/config/missing-cert.pem -e KEY_FILE=/config/missing-key.pem
-ready 16880 http "$custom_secret"
+ready 16800 http "$custom_secret"
 docker logs "$name" 2>&1 | grep -Fq 'certificate file not found: /config/missing-cert.pem'
 docker logs "$name" 2>&1 | grep -Fq 'private key file not found: /config/missing-key.pem'
 docker exec "$name" curl -fsS http://127.0.0.1:16880/ >/dev/null
+if docker exec "$name" curl -fsS --max-time 2 http://127.0.0.1:16880/jsonrpc >/dev/null 2>&1; then
+    echo "AriaNg web server must not proxy RPC" >&2
+    exit 1
+fi
 request=$(docker exec "$name" jq -nc --arg token "token:$custom_secret" \
     '{jsonrpc:"2.0",id:"options",method:"aria2.getGlobalOption",params:[$token]}')
 rpc "$request" 16800 | docker exec -i "$name" jq -e \
@@ -138,19 +142,47 @@ docker exec "$name" openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
     -subj /CN=localhost -keyout /config/test-key.pem -out /config/test-cert.pem >/dev/null 2>&1
 docker rm -f "$name" >/dev/null
 
+ws_upgrade() {
+    docker exec "$name" curl -fkSi --http1.1 --max-time 2 \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+        "$1" 2>/dev/null || true
+}
+rpc_options() {
+    docker exec "$name" curl -fkSs -H 'Content-Type: application/json' \
+        --data "$request" "$1" |
+        docker exec -i "$name" jq -e '.result["listen-port"] == "26881"' >/dev/null
+}
+
+# ENABLE_HTTPS with a valid certificate secures both the web page and RPC.
 start -e "RPC_SECRET=$custom_secret" -e ENABLE_HTTPS=true \
     -e CERT_FILE=/config/test-cert.pem -e KEY_FILE=/config/test-key.pem
-ready 6880 https "$custom_secret"
+ready 6800 https "$custom_secret"
 docker exec "$name" curl -fkSs https://127.0.0.1:6880/ >/dev/null
-docker exec "$name" curl -fkSs -H 'Content-Type: application/json' \
-    --data "$request" https://127.0.0.1:6880/jsonrpc |
-    docker exec -i "$name" jq -e '.result["listen-port"] == "26881"' >/dev/null
-headers=$(docker exec "$name" curl -fkSi --http1.1 --max-time 2 \
-    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-    https://127.0.0.1:6880/jsonrpc 2>/dev/null || true)
-printf '%s\n' "$headers" | grep -q '101 Switching Protocols'
+rpc_options https://127.0.0.1:6800/jsonrpc
+ws_upgrade https://127.0.0.1:6800/jsonrpc | grep -q '101 Switching Protocols'
+if docker exec "$name" curl -fsS --max-time 2 http://127.0.0.1:6800/jsonrpc >/dev/null 2>&1; then
+    echo "RPC must not answer plain HTTP when secured" >&2
+    exit 1
+fi
 docker rm -f "$name" >/dev/null
+
+# ENABLE_WSS secures only RPC, leaving the web page on HTTP.
+start -e "RPC_SECRET=$custom_secret" -e ENABLE_WSS=true \
+    -e CERT_FILE=/config/test-cert.pem -e KEY_FILE=/config/test-key.pem
+ready 6800 https "$custom_secret"
+docker exec "$name" curl -fsS http://127.0.0.1:6880/ >/dev/null
+rpc_options https://127.0.0.1:6800/jsonrpc
+ws_upgrade https://127.0.0.1:6800/jsonrpc | grep -q '101 Switching Protocols'
+docker rm -f "$name" >/dev/null
+
+# ENABLE_WSS=true with missing files falls back to plain RPC.
+start -e "RPC_SECRET=$custom_secret" -e ENABLE_WSS=true \
+    -e CERT_FILE=/config/missing-cert.pem -e KEY_FILE=/config/missing-key.pem
+ready 6800 http "$custom_secret"
+docker logs "$name" 2>&1 | grep -Fq 'certificate file not found: /config/missing-cert.pem'
+docker rm -f "$name" >/dev/null
+
 if docker run --name "$name" -e 'RPC_SECRET= secret ' "$image" >/dev/null 2>&1; then
     echo "Expected a whitespace-padded secret to be rejected" >&2
     exit 1
