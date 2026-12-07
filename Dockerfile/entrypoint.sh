@@ -16,6 +16,7 @@ KEY_FILE=${KEY_FILE:-}
 case "$CERT_FILE" in /*|'') ;; *) CERT_FILE="$PWD/$CERT_FILE" ;; esac
 case "$KEY_FILE" in /*|'') ;; *) KEY_FILE="$PWD/$KEY_FILE" ;; esac
 
+echo "🚀 正在初始化 Aria2 和 AriaNg"
 for name in RPC_PORT LISTEN_PORT BT_PORT BT_DHT_PORT; do
     case "$name" in
         RPC_PORT) value=$RPC_PORT ;;
@@ -24,20 +25,20 @@ for name in RPC_PORT LISTEN_PORT BT_PORT BT_DHT_PORT; do
         BT_DHT_PORT) value=$BT_DHT_PORT ;;
     esac
     case "$value" in
-        ''|*[!0-9]*) echo "Invalid $name: $value" >&2; exit 1 ;;
+        ''|*[!0-9]*) echo "❌ 无效的端口 $name：$value" >&2; exit 1 ;;
     esac
     if [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
-        echo "Invalid $name: $value" >&2
+        echo "❌ 无效的端口 $name：$value" >&2
         exit 1
     fi
 done
 case "$ENABLE_HTTPS" in
     true|false) ;;
-    *) echo "Invalid ENABLE_HTTPS: $ENABLE_HTTPS (expected true or false)" >&2; exit 1 ;;
+    *) echo "❌ ENABLE_HTTPS 的值无效：$ENABLE_HTTPS（必须为 true 或 false）" >&2; exit 1 ;;
 esac
 case "$ENABLE_WSS" in
     true|false) ;;
-    *) echo "Invalid ENABLE_WSS: $ENABLE_WSS (expected true or false)" >&2; exit 1 ;;
+    *) echo "❌ ENABLE_WSS 的值无效：$ENABLE_WSS（必须为 true 或 false）" >&2; exit 1 ;;
 esac
 for name in ENABLE_RECYCLE ENABLE_COMPLETED ENABLE_RESUME; do
     case "$name" in
@@ -47,15 +48,18 @@ for name in ENABLE_RECYCLE ENABLE_COMPLETED ENABLE_RESUME; do
     esac
     case "$value" in
         true|false) ;;
-        *) echo "Invalid $name: $value (expected true or false)" >&2; exit 1 ;;
+        *) echo "❌ $name 的值无效：$value（必须为 true 或 false）" >&2; exit 1 ;;
     esac
 done
 
 umask 077
+echo "📁 正在准备配置和下载目录"
 mkdir -p /config/Aria2 /config/AriaNg /downloads
 if [ ! -f /config/Aria2/best_aria2.txt ]; then
     cp /usr/share/aria2ng/best_aria2.txt /config/Aria2/best_aria2.txt
+    echo "📋 已创建基础 Tracker 列表"
 fi
+echo "🔄 正在准备 Tracker 列表"
 bt_trackers=$(/usr/local/bin/tracker-list.sh "$BT_List_FILE" /config/Aria2/best_aria2.txt)
 [ "$ENABLE_RECYCLE" != true ] || mkdir -p /downloads/recycle
 [ "$ENABLE_COMPLETED" != true ] || mkdir -p /downloads/completed
@@ -74,11 +78,11 @@ fi
 cr=$(printf '\r')
 case "$RPC_SECRET" in
     *'
-'*|*"$cr"*) echo "RPC_SECRET must not contain newlines" >&2; exit 1 ;;
+'*|*"$cr"*) echo "❌ RPC_SECRET 不能包含换行符" >&2; exit 1 ;;
 esac
 trimmed_secret=$(printf '%s' "$RPC_SECRET" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 if [ "$RPC_SECRET" != "$trimmed_secret" ]; then
-    echo "RPC_SECRET must not start or end with whitespace (Aria2 trims configuration values)" >&2
+    echo "❌ RPC_SECRET 不能以空白字符开头或结尾（Aria2 会裁剪配置值）" >&2
     exit 1
 fi
 
@@ -86,23 +90,23 @@ cert_valid=false
 if [ "$ENABLE_HTTPS" = true ] || [ "$ENABLE_WSS" = true ]; then
     missing=false
     if [ -z "$CERT_FILE" ] || [ ! -f "$CERT_FILE" ]; then
-        echo "TLS certificate file not found: ${CERT_FILE:-<not set>}; falling back to HTTP/WS" >&2
+        echo "⚠️ 未找到 TLS 证书文件：${CERT_FILE:-<未设置>}；回退到 HTTP/WS" >&2
         missing=true
     fi
     if [ -z "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then
-        echo "TLS private key file not found: ${KEY_FILE:-<not set>}; falling back to HTTP/WS" >&2
+        echo "⚠️ 未找到 TLS 私钥文件：${KEY_FILE:-<未设置>}；回退到 HTTP/WS" >&2
         missing=true
     fi
     if [ "$missing" = false ]; then
         case "$CERT_FILE$KEY_FILE" in
             *'
-'*|*"$cr"*) echo "Certificate paths must not contain newlines" >&2; exit 1 ;;
+'*|*"$cr"*) echo "❌ 证书路径不能包含换行符" >&2; exit 1 ;;
         esac
         cert_valid=true
     fi
 fi
 
-# Valid HTTPS settings also secure the RPC; ENABLE_WSS only secures the RPC.
+# 网页启用 HTTPS 时同时加密 RPC；ENABLE_WSS 仅加密 RPC。
 web_tls=false
 rpc_tls=false
 [ "$cert_valid" = true ] && [ "$ENABLE_HTTPS" = true ] && web_tls=true
@@ -131,6 +135,7 @@ if [ "$rpc_tls" = true ]; then
 rpc-certificate=$CERT_FILE
 rpc-private-key=$KEY_FILE"
 fi
+echo "⚙️ 正在生成配置：网页 $web_scheme/$LISTEN_PORT，RPC $rpc_scheme/$RPC_PORT"
 touch /config/Aria2/session
 rm -f /run/aria2ng-shutting-down
 download_hooks=
@@ -183,6 +188,9 @@ aria_pid=
 nginx_pid=
 cleanup() {
     trap - TERM INT
+    if [ -n "$nginx_pid" ] || [ -n "$aria_pid" ]; then
+        echo "🛑 正在停止 Aria2 和 AriaNg"
+    fi
     touch /run/aria2ng-shutting-down
     [ -z "$nginx_pid" ] || kill -TERM "$nginx_pid" 2>/dev/null || true
     [ -z "$aria_pid" ] || kill -TERM "$aria_pid" 2>/dev/null || true
@@ -192,6 +200,7 @@ cleanup() {
 trap 'exit 0' TERM INT
 trap cleanup EXIT
 
+echo "▶️ 正在启动 Aria2 和 AriaNg"
 aria2c --conf-path=/config/Aria2/aria2.conf &
 aria_pid=$!
 nginx -c /config/AriaNg/nginx.conf -g 'daemon off;' &
@@ -199,10 +208,11 @@ nginx_pid=$!
 
 request=$(jq -nc --arg secret "token:$RPC_SECRET" \
     '{jsonrpc:"2.0",id:"startup",method:"aria2.getVersion",params:[$secret]}')
+echo "⏳ 正在等待 RPC 和网页服务就绪"
 ready=false
 for attempt in $(seq 1 30); do
     if ! kill -0 "$aria_pid" 2>/dev/null || ! kill -0 "$nginx_pid" 2>/dev/null; then
-        echo "Aria2 or AriaNg web server exited during startup" >&2
+        echo "❌ Aria2 或 AriaNg 网页服务在启动期间退出" >&2
         exit 1
     fi
     if response=$(curl -fsSk --max-time 1 -H 'Content-Type: application/json' \
@@ -215,16 +225,16 @@ for attempt in $(seq 1 30); do
     sleep 1
 done
 if [ "$ready" != true ]; then
-    echo "Aria2 RPC did not become ready" >&2
+    echo "❌ RPC 或网页服务未能在规定时间内就绪" >&2
     exit 1
 fi
 if [ "$generated_secret" = true ] && [ ! -f "$secret_marker" ]; then
-    echo "Generated RPC_SECRET: $RPC_SECRET"
+    echo "🔑 已生成 RPC_SECRET：$RPC_SECRET"
     touch "$secret_marker"
 fi
-echo "Aria2 and AriaNg started successfully"
+echo "✅ Aria2 和 AriaNg 已启动并就绪"
 while kill -0 "$aria_pid" 2>/dev/null && kill -0 "$nginx_pid" 2>/dev/null; do
     sleep 1
 done
-echo "Aria2 or AriaNg web server exited unexpectedly" >&2
+echo "❌ Aria2 或 AriaNg 网页服务意外退出" >&2
 exit 1

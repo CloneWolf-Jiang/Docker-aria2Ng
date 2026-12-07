@@ -46,7 +46,7 @@ ready() {
                 -H 'Content-Type: application/json' --data "$ready_request" \
                 "$scheme://127.0.0.1:$port/jsonrpc" 2>/dev/null) &&
                 printf '%s' "$ready_response" | docker exec -i "$name" jq -e '.result.version != null' >/dev/null 2>&1 &&
-                docker logs "$name" 2>&1 | grep -q 'Aria2 and AriaNg started successfully'; then
+                docker logs "$name" 2>&1 | grep -q 'Aria2 和 AriaNg 已启动并就绪'; then
                 return
             fi
         fi
@@ -78,7 +78,11 @@ docker exec "$name" grep -Fxq 'on-download-complete=/usr/local/bin/download-hook
     /config/Aria2/aria2.conf
 secret=$(docker exec "$name" cat /config/Aria2/rpc.secret)
 test -n "$secret"
-docker logs "$name" 2>&1 | grep -Fq "Generated RPC_SECRET: $secret"
+docker logs "$name" 2>&1 | grep -Fq "已生成 RPC_SECRET：$secret"
+docker logs "$name" 2>&1 | grep -Fq '正在准备配置和下载目录'
+docker logs "$name" 2>&1 | grep -Fq '已禁用自动更新，使用本地 Tracker 列表'
+docker logs "$name" 2>&1 | grep -Fq '正在生成配置：网页 http/6880，RPC http/6800'
+docker logs "$name" 2>&1 | grep -Fq '正在等待 RPC 和网页服务就绪'
 docker exec "$name" curl -fsS http://127.0.0.1:6880/ >/dev/null
 
 # With updates disabled, a manually maintained list remains untouched.
@@ -104,7 +108,7 @@ docker run -d --name "$source_name" --mount type=tmpfs,target=/config \
     -e "BT_List_FILE=http://$source_ip:6880/tracker-test.txt" "$image" >/dev/null
 source_ready=false
 for attempt in $(seq 1 30); do
-    if docker logs "$source_name" 2>&1 | grep -q 'Aria2 and AriaNg started successfully'; then
+    if docker logs "$source_name" 2>&1 | grep -q 'Aria2 和 AriaNg 已启动并就绪'; then
         source_ready=true
         break
     fi
@@ -123,7 +127,7 @@ docker exec "$source_name" grep -Fxq \
 docker exec "$source_name" grep -Fxq \
     'https://other.example/announce,udp://tracker.example:1234/announce' \
     /config/Aria2/best_aria2.txt
-if docker logs "$source_name" 2>&1 | grep -q 'Using bundled base tracker list'; then
+if docker logs "$source_name" 2>&1 | grep -q '更新失败，使用本地基础 Tracker 列表'; then
     echo "Expected the downloaded tracker list to be used" >&2
     exit 1
 fi
@@ -178,7 +182,7 @@ test "$(docker inspect -f '{{.State.ExitCode}}' "$name")" -eq 0
 docker start "$name" >/dev/null
 ready 6800 http
 test "$(docker exec "$name" cat /config/Aria2/rpc.secret)" = "$secret"
-test "$(docker logs "$name" 2>&1 | grep -c 'Generated RPC_SECRET:')" -eq 1
+test "$(docker logs "$name" 2>&1 | grep -c '已生成 RPC_SECRET：')" -eq 1
 rpc "$request" 6800 | docker exec -i "$name" jq -e --arg gid "$gid" \
     '.result.gid == $gid and (.result.status == "active" or .result.status == "waiting") and
     (.result.completedLength | tonumber > 0)' >/dev/null
@@ -203,7 +207,7 @@ docker rm "$name" >/dev/null
 start
 ready 6800 http
 test "$(docker exec "$name" cat /config/Aria2/rpc.secret)" = "$secret"
-if docker logs "$name" 2>&1 | grep -q 'Generated RPC_SECRET:'; then
+if docker logs "$name" 2>&1 | grep -q '已生成 RPC_SECRET：'; then
     echo "Generated secret was logged again after recreation" >&2
     exit 1
 fi
@@ -235,7 +239,7 @@ docker rm "$name" >/dev/null
 start -e BT_List_FILE=http://127.0.0.1:1/trackers
 ready 6800 http
 docker exec "$name" test -s /config/Aria2/best_aria2.txt
-docker logs "$name" 2>&1 | grep -q 'Using bundled base tracker list'
+docker logs "$name" 2>&1 | grep -q '更新失败，使用本地基础 Tracker 列表'
 docker exec "$name" grep -Eq '^bt-tracker=(http|https|udp)://' /config/Aria2/aria2.conf
 docker exec "$name" cmp /config/Aria2/best_aria2.txt \
     /usr/share/aria2ng/best_aria2.txt
@@ -247,8 +251,12 @@ start -e "RPC_SECRET=$custom_secret" -e RPC_PORT=16800 -e LISTEN_PORT=16880 \
     -e BT_PORT=16881 -e BT_DHT_PORT=16882 -e ENABLE_HTTPS=true \
     -e CERT_FILE=/config/missing-cert.pem -e KEY_FILE=/config/missing-key.pem
 ready 16800 http "$custom_secret"
-docker logs "$name" 2>&1 | grep -Fq 'certificate file not found: /config/missing-cert.pem'
-docker logs "$name" 2>&1 | grep -Fq 'private key file not found: /config/missing-key.pem'
+docker logs "$name" 2>&1 | grep -Fq '未找到 TLS 证书文件：/config/missing-cert.pem'
+docker logs "$name" 2>&1 | grep -Fq '未找到 TLS 私钥文件：/config/missing-key.pem'
+if docker logs "$name" 2>&1 | grep -Fq "$custom_secret"; then
+    echo "Explicit RPC secret must not appear in startup logs" >&2
+    exit 1
+fi
 docker exec "$name" curl -fsS http://127.0.0.1:16880/ >/dev/null
 if docker exec "$name" curl -fsS --max-time 2 http://127.0.0.1:16880/jsonrpc >/dev/null 2>&1; then
     echo "AriaNg web server must not proxy RPC" >&2
@@ -278,6 +286,7 @@ rpc_options() {
 start -e "RPC_SECRET=$custom_secret" -e ENABLE_HTTPS=true \
     -e CERT_FILE=/config/test-cert.pem -e KEY_FILE=/config/test-key.pem
 ready 6800 https "$custom_secret"
+docker logs "$name" 2>&1 | grep -Fq '正在生成配置：网页 https/6880，RPC https/6800'
 docker exec "$name" curl -fkSs https://127.0.0.1:6880/ >/dev/null
 rpc_options https://127.0.0.1:6800/jsonrpc
 ws_upgrade https://127.0.0.1:6800/jsonrpc | grep -q '101 Switching Protocols'
@@ -300,12 +309,18 @@ docker rm -f "$name" >/dev/null
 start -e "RPC_SECRET=$custom_secret" -e ENABLE_WSS=true \
     -e CERT_FILE=/config/missing-cert.pem -e KEY_FILE=/config/missing-key.pem
 ready 6800 http "$custom_secret"
-docker logs "$name" 2>&1 | grep -Fq 'certificate file not found: /config/missing-cert.pem'
+docker logs "$name" 2>&1 | grep -Fq '未找到 TLS 证书文件：/config/missing-cert.pem'
 docker rm -f "$name" >/dev/null
 
 if docker run --name "$name" -e 'RPC_SECRET= secret ' "$image" >/dev/null 2>&1; then
     echo "Expected a whitespace-padded secret to be rejected" >&2
     exit 1
 fi
-docker logs "$name" 2>&1 | grep -q 'RPC_SECRET must not start or end with whitespace'
+docker logs "$name" 2>&1 | grep -q 'RPC_SECRET 不能以空白字符开头或结尾'
+docker rm "$name" >/dev/null
+if docker run --name "$name" -e RPC_PORT=invalid "$image" >/dev/null 2>&1; then
+    echo "Expected an invalid RPC port to be rejected" >&2
+    exit 1
+fi
+docker logs "$name" 2>&1 | grep -Fq '无效的端口 RPC_PORT：invalid'
 echo "Integration checks passed"
