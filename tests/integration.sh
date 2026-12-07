@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-image=${1:-clonewolf/aria2ng}
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+image=${1:-$(sh "$script_dir/../build.sh" --print-image-name)}
 name="aria2ng-integration-$$"
 config="$name-config"
 downloads="$name-downloads"

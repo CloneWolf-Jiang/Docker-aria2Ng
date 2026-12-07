@@ -1,6 +1,17 @@
 #!/bin/sh
 set -eu
 
+IMAGE_NAME=clonewolf/aria2ng:latest
+
+if [ "${1:-}" = --print-image-name ]; then
+    if [ "$#" -ne 1 ]; then
+        echo "--print-image-name 不接受其他参数。" >&2
+        exit 1
+    fi
+    printf '%s\n' "$IMAGE_NAME"
+    exit 0
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
     echo "Docker 未安装或不在 PATH 中。" >&2
     exit 1
@@ -32,4 +43,4 @@ if ! docker buildx version >/dev/null 2>&1; then
 fi
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-docker buildx build --pull --no-cache --load -t clonewolf/aria2ng "$@" "$script_dir"
+docker buildx build --pull --no-cache --load -t "$IMAGE_NAME" "$@" "$script_dir"
