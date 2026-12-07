@@ -6,6 +6,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: image-release
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -18,6 +22,43 @@ jobs:
       - name: 构建镜像
         run: sudo -H sh ./build.sh --progress=plain
 
+      - name: 获取并验证上游版本
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/aria2/aria2/releases/latest > "$RUNNER_TEMP/aria2-release.json"
+          gh api repos/mayswind/AriaNg/releases/latest > "$RUNNER_TEMP/ariang-release.json"
+          aria2_tag=$(jq -er '.tag_name' "$RUNNER_TEMP/aria2-release.json")
+          ariang_version=$(jq -er '.tag_name' "$RUNNER_TEMP/ariang-release.json")
+          aria2_version=${aria2_tag#release-}
+          if [[ "$aria2_tag" != "release-$aria2_version" || ! "$aria2_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
+             [[ ! "$ariang_version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "上游发布版本格式不受支持：Aria2=$aria2_tag AriaNg=$ariang_version" >&2
+            exit 1
+          fi
+          actual_version=$(sudo docker run --rm --entrypoint aria2c CloneWolf/aria2ng:latest --version | sed -n '1p')
+          if [[ "$actual_version" != "aria2 version $aria2_version" ]]; then
+            echo "镜像中的 Aria2 与最新发布不一致：$actual_version，预期 $aria2_version" >&2
+            exit 1
+          fi
+
+          ariang_url=$(jq -er --arg name "AriaNg-$ariang_version.zip" \
+            '.assets[] | select(.name == $name) | .browser_download_url' "$RUNNER_TEMP/ariang-release.json")
+          curl -fsSL "$ariang_url" -o "$RUNNER_TEMP/ariang.zip"
+          mkdir "$RUNNER_TEMP/ariang-official" "$RUNNER_TEMP/ariang-image"
+          unzip -q "$RUNNER_TEMP/ariang.zip" -d "$RUNNER_TEMP/ariang-official"
+          container=$(sudo docker create CloneWolf/aria2ng:latest)
+          trap 'sudo docker rm -fv "$container" >/dev/null' EXIT
+          sudo docker cp "$container:/usr/share/ariang/." "$RUNNER_TEMP/ariang-image/"
+          diff -qr "$RUNNER_TEMP/ariang-official" "$RUNNER_TEMP/ariang-image"
+
+          echo "aria2=$aria2_version" >> "$GITHUB_OUTPUT"
+          echo "ariang=$ariang_version" >> "$GITHUB_OUTPUT"
+          echo "tag=aria2-$aria2_version-ariang-$ariang_version" >> "$GITHUB_OUTPUT"
+
       - name: 导出镜像
         shell: bash
         run: |
@@ -27,10 +68,37 @@ jobs:
       - name: 发布镜像
         env:
           GH_TOKEN: ${{ github.token }}
+          ARIA2_VERSION: ${{ steps.versions.outputs.aria2 }}
+          ARIANG_VERSION: ${{ steps.versions.outputs.ariang }}
+          RELEASE_TAG: ${{ steps.versions.outputs.tag }}
         shell: bash
         run: |
-          tag="image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" aria2ng-linux-amd64.tar.gz \
-            --target "$GITHUB_SHA" \
-            --title "镜像构建 ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --notes '使用 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像。'
+          set -euo pipefail
+          title="Aria2 $ARIA2_VERSION / AriaNg $ARIANG_VERSION"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          - **Aria2 $ARIA2_VERSION**：支持 HTTP、FTP 和 BitTorrent 的命令行下载工具。
+          - **AriaNg $ARIANG_VERSION**：用于管理 Aria2 的网页界面。
+
+          镜像构建源码：\`$GITHUB_SHA\`
+
+          下载后使用 \`docker load -i aria2ng-linux-amd64.tar.gz\` 导入镜像。
+          EOF
+          status=$(curl -sS -o "$RUNNER_TEMP/existing-release.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")
+          case "$status" in
+            200)
+              gh release upload "$RELEASE_TAG" aria2ng-linux-amd64.tar.gz --clobber
+              gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$RUNNER_TEMP/release-notes.md"
+              ;;
+            404)
+              gh release create "$RELEASE_TAG" aria2ng-linux-amd64.tar.gz \
+                --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/release-notes.md"
+              ;;
+            *)
+              echo "查询 Release 失败，HTTP $status" >&2
+              cat "$RUNNER_TEMP/existing-release.json" >&2
+              exit 1
+              ;;
+          esac
