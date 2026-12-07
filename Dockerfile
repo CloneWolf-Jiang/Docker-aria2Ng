@@ -1,0 +1,35 @@
+FROM alpine:3.22 AS build
+
+RUN apk add --no-cache build-base ca-certificates curl jq xz unzip \
+    openssl-dev libxml2-dev c-ares-dev sqlite-dev libssh2-dev zlib-dev
+
+WORKDIR /build
+RUN set -eux; \
+    curl -fsSL https://api.github.com/repos/aria2/aria2/releases/latest -o aria2-release.json; \
+    url="$(jq -er '.assets[] | select(.name | test("^aria2-.*\\.tar\\.xz$")) | .browser_download_url' aria2-release.json)"; \
+    curl -fsSL "$url" -o aria2.tar.xz; \
+    mkdir aria2 && tar -xJf aria2.tar.xz -C aria2 --strip-components=1; \
+    cd aria2; \
+    ./configure --prefix=/usr/local --without-gnutls --with-openssl; \
+    make -j2; \
+    make install
+
+RUN set -eux; \
+    curl -fsSL https://api.github.com/repos/mayswind/AriaNg/releases/latest -o ariang-release.json; \
+    url="$(jq -er '.assets[] | select(.name | test("^AriaNg-[0-9.]+\\.zip$")) | .browser_download_url' ariang-release.json)"; \
+    curl -fsSL "$url" -o ariang.zip; \
+    mkdir /ariang && unzip -q ariang.zip -d /ariang; \
+    test -f /ariang/index.html
+
+FROM alpine:3.22
+
+RUN apk add --no-cache ca-certificates c-ares curl jq libgcc libssh2 libstdc++ \
+    libxml2 nginx openssl sqlite-libs zlib
+COPY --from=build /usr/local/bin/aria2c /usr/local/bin/aria2c
+COPY --from=build /ariang /usr/share/ariang
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 755 /usr/local/bin/entrypoint.sh
+
+VOLUME ["/config", "/downloads"]
+EXPOSE 6880/tcp 6800/tcp 26881/tcp 26881/udp
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
