@@ -51,7 +51,7 @@ jobs:
             echo "上游发布版本格式不受支持：Aria2=$aria2_tag AriaNg=$ariang_version" >&2
             exit 1
           fi
-          actual_version=$(sudo docker run --rm --entrypoint aria2c CloneWolf/aria2ng:latest --version | sed -n '1p')
+          actual_version=$(sudo docker run --rm --entrypoint aria2c clonewolf/aria2ng:latest --version | sed -n '1p')
           if [[ "$actual_version" != "aria2 version $aria2_version" ]]; then
             echo "镜像中的 Aria2 与最新发布不一致：$actual_version，预期 $aria2_version" >&2
             exit 1
@@ -62,7 +62,7 @@ jobs:
           curl -fsSL "$ariang_url" -o "$RUNNER_TEMP/ariang.zip"
           mkdir "$RUNNER_TEMP/ariang-official" "$RUNNER_TEMP/ariang-image"
           unzip -q "$RUNNER_TEMP/ariang.zip" -d "$RUNNER_TEMP/ariang-official"
-          container=$(sudo docker create CloneWolf/aria2ng:latest)
+          container=$(sudo docker create clonewolf/aria2ng:latest)
           trap 'sudo docker rm -fv "$container" >/dev/null' EXIT
           sudo docker cp "$container:/usr/share/ariang/." "$RUNNER_TEMP/ariang-image/"
           diff -qr "$RUNNER_TEMP/ariang-official" "$RUNNER_TEMP/ariang-image"
@@ -75,7 +75,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          sudo docker image save CloneWolf/aria2ng:latest | gzip -c > aria2ng-linux-amd64.tar.gz
+          sudo docker image save clonewolf/aria2ng:latest | gzip -c > aria2ng-linux-amd64.tar.gz
 
       - name: 发布镜像
         env:

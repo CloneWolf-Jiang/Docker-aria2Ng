@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-image=${1:-CloneWolf/aria2ng}
+image=${1:-clonewolf/aria2ng}
 name="aria2ng-integration-$$"
 config="$name-config"
 downloads="$name-downloads"

@@ -8,7 +8,7 @@ docker run -d --name aria2ng \
   -p 6880:6880 -p 6800:6800 \
   -p 26881:26881/tcp -p 26881:26881/udp \
   -v "$PWD/config:/config" -v "$PWD/downloads:/downloads" \
-  CloneWolf/aria2ng
+  clonewolf/aria2ng
 ```
 
 `build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh build.sh --progress=plain`。
@@ -40,4 +40,4 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 
 RPC 端口本身是未加密的 HTTP/WebSocket，HTTPS 只保护网页端口上的代理连接。RPC 密钥不提供传输加密；不需要直接访问 RPC 时，请不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
 
-构建后可运行 `sh tests/integration.sh CloneWolf/aria2ng` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。
+构建后可运行 `sh tests/integration.sh clonewolf/aria2ng` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。
