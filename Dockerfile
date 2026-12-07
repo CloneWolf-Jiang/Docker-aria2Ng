@@ -4,8 +4,18 @@ RUN apk add --no-cache build-base ca-certificates curl jq xz unzip \
     openssl-dev libxml2-dev c-ares-dev sqlite-dev libssh2-dev zlib-dev
 
 WORKDIR /build
-RUN set -eux; \
-    curl -fsSL https://api.github.com/repos/aria2/aria2/releases/latest -o aria2-release.json; \
+RUN --mount=type=secret,id=github_token set -eu; \
+    if [ -f /run/secrets/github_token ]; then \
+        umask 077; \
+        header_file="$(mktemp)"; \
+        trap 'rm -f "$header_file"' EXIT; \
+        printf 'Authorization: Bearer %s\n' "$(cat /run/secrets/github_token)" > "$header_file"; \
+        curl -fsSL -H "@$header_file" https://api.github.com/repos/aria2/aria2/releases/latest -o aria2-release.json; \
+        rm -f "$header_file"; \
+        trap - EXIT; \
+    else \
+        curl -fsSL https://api.github.com/repos/aria2/aria2/releases/latest -o aria2-release.json; \
+    fi; \
     url="$(jq -er '.assets[] | select(.name | test("^aria2-.*\\.tar\\.xz$")) | .browser_download_url' aria2-release.json)"; \
     curl -fsSL "$url" -o aria2.tar.xz; \
     mkdir aria2 && tar -xJf aria2.tar.xz -C aria2 --strip-components=1; \
@@ -14,8 +24,18 @@ RUN set -eux; \
     make -j2; \
     make install
 
-RUN set -eux; \
-    curl -fsSL https://api.github.com/repos/mayswind/AriaNg/releases/latest -o ariang-release.json; \
+RUN --mount=type=secret,id=github_token set -eu; \
+    if [ -f /run/secrets/github_token ]; then \
+        umask 077; \
+        header_file="$(mktemp)"; \
+        trap 'rm -f "$header_file"' EXIT; \
+        printf 'Authorization: Bearer %s\n' "$(cat /run/secrets/github_token)" > "$header_file"; \
+        curl -fsSL -H "@$header_file" https://api.github.com/repos/mayswind/AriaNg/releases/latest -o ariang-release.json; \
+        rm -f "$header_file"; \
+        trap - EXIT; \
+    else \
+        curl -fsSL https://api.github.com/repos/mayswind/AriaNg/releases/latest -o ariang-release.json; \
+    fi; \
     url="$(jq -er '.assets[] | select(.name | test("^AriaNg-[0-9.]+\\.zip$")) | .browser_download_url' ariang-release.json)"; \
     curl -fsSL "$url" -o ariang.zip; \
     mkdir /ariang && unzip -q ariang.zip -d /ariang; \

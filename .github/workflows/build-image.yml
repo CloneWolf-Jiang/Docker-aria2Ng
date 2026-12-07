@@ -20,12 +20,24 @@ jobs:
           persist-credentials: false
 
       - name: 构建镜像
-        run: sudo -H sh ./build.sh --progress=plain
+        env:
+          UPSTREAM_GITHUB_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$UPSTREAM_GITHUB_TOKEN" ]]; then
+            echo "未配置 UPSTREAM_GITHUB_TOKEN 仓库 Secret" >&2
+            exit 1
+          fi
+          token_file=$(mktemp "$RUNNER_TEMP/github-token.XXXXXX")
+          trap 'rm -f "$token_file"' EXIT
+          printf '%s' "$UPSTREAM_GITHUB_TOKEN" > "$token_file"
+          sudo -H sh ./build.sh --progress=plain --secret "id=github_token,src=$token_file"
 
       - name: 获取并验证上游版本
         id: versions
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
