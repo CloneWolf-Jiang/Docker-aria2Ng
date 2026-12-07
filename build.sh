@@ -32,4 +32,4 @@ if ! docker buildx version >/dev/null 2>&1; then
 fi
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-docker buildx build --pull --no-cache --load -t CloneWolf/aria2ng "$@" "$script_dir"
+docker buildx build --pull --no-cache --load -t clonewolf/aria2ng "$@" "$script_dir"
