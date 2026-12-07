@@ -3,7 +3,7 @@
 构建镜像时从 Aria2 和 AriaNg 官方 GitHub 仓库获取最新正式版本。AriaNg 是独立的网页前端，不包含 Aria2。
 
 ```sh
-sh Dockerfile/build.sh
+sh build.sh
 docker run -d --name aria2ng \
   -p 6880:6880 -p 6800:6800 \
   -p 26881:26881/tcp -p 26881:26881/udp \
@@ -11,11 +11,11 @@ docker run -d --name aria2ng \
   clonewolf/aria2ng
 ```
 
-`Dockerfile/build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh Dockerfile/build.sh --progress=plain`。
+`build.sh` 使用 Docker Buildx 构建并加载本地镜像；缺少 Buildx 时，会为 Linux amd64 安装指定的 v0.11.2 插件到 `/root/.docker/cli-plugins`，这一步需要 root 用户、`curl` 和 `/root/.docker` Docker 配置目录。已安装插件则无需 root。额外的 Buildx 选项可直接传给脚本，例如 `sh build.sh --progress=plain`。
 
-镜像名称统一在 `Dockerfile/build.sh` 的 `IMAGE_NAME` 中设置，可用 `sh Dockerfile/build.sh --print-image-name` 查看。Actions 和集成测试默认读取该名称；修改后运行容器时也应使用新名称。
+镜像名称统一在 `build.sh` 的 `IMAGE_NAME` 中设置，可用 `sh build.sh --print-image-name` 查看。Actions 和集成测试默认读取该名称；修改后运行容器时也应使用新名称。
 
-本地构建默认匿名查询 GitHub，可能受 API 请求次数限制。需要认证时，可将 GitHub 令牌保存到仅当前用户可读的文件，并运行 `sh Dockerfile/build.sh --secret id=github_token,src=/令牌文件路径`。令牌通过 BuildKit 临时挂载，不会写入镜像。
+本地构建默认匿名查询 GitHub，可能受 API 请求次数限制。需要认证时，可将 GitHub 令牌保存到仅当前用户可读的文件，并运行 `sh build.sh --secret id=github_token,src=/令牌文件路径`。令牌通过 BuildKit 临时挂载，不会写入镜像。
 
 在 GitHub Actions 中手动运行“构建镜像”，成功后按 Aria2 和 AriaNg 版本创建 Release（例如 `aria2-1.37.0-ariang-1.3.15`），附带 Linux amd64 镜像压缩包。两个版本均相同时会覆盖已有 Release 的镜像附件和说明；构建源码提交记录在 Release 说明中。工作流会检查镜像中的 Aria2 版本和 AriaNg 文件与查询到的官方最新版一致，不一致时停止发布。下载后运行 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像，再按上述命令启动。
 
@@ -34,9 +34,6 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `BT_DHT_PORT` | `26881` | BitTorrent DHT UDP 端口 |
 | `ENABLE_HTTPS` | `false` | 设置为 `true` 启用网页 HTTPS |
 | `ENABLE_WSS` | `false` | 设置为 `true` 让 RPC 使用 HTTPS/WSS（网页仍按 `ENABLE_HTTPS` 决定） |
-| `ENABLE_RECYCLE` | `true` | 自动创建 `/downloads/recycle`；任务停止或移除时将下载文件及续传控制文件移入此目录 |
-| `ENABLE_COMPLETED` | `true` | 自动创建 `/downloads/completed`；下载完成后将文件移入此目录 |
-| `ENABLE_RESUME` | `true` | 启用 Aria2 断点续传；设为 `false` 后任务从头下载 |
 | `CERT_FILE` | 无 | 容器内证书链文件的绝对路径 |
 | `KEY_FILE` | 无 | 容器内证书私钥文件的绝对路径 |
 
@@ -49,8 +46,8 @@ RPC 协议规则：
 
 启用 WSS 后，RPC 端口只接受加密连接。
 
-`/config/Aria2` 保存生成的 Aria2 配置、RPC 密钥、任务会话和 DHT 数据；`/config/AriaNg` 保存生成的网页服务器配置。配置文件由环境变量在每次启动时生成，请勿直接修改。`/downloads` 保存下载文件及其 `.aria2` 断点文件。启用目录功能时，容器会在缺少目录时自动创建；禁用后配置中会移除对应钩子，但不会删除目录或已有文件。正常停止容器时会保留未完成下载以供续传，不会将其移入 `recycle`；手动停止或移除单个任务时，启用回收功能会将文件移入 `recycle`。启用完成目录功能时，完成的下载文件会移入 `completed`。任务会话每 30 秒和正常停止时保存。
+`/config/Aria2` 保存生成的 Aria2 配置、RPC 密钥、任务会话和 DHT 数据；`/config/AriaNg` 保存生成的网页服务器配置。配置文件由环境变量在每次启动时生成，请勿直接修改。`/downloads` 保存下载文件及其 `.aria2` 断点文件。任务会话每 30 秒和正常停止时保存；使用 Docker 正常停止容器后可在重启时继续未完成的任务。
 
 未启用 WSS 时，RPC 端口是未加密的 HTTP/WebSocket，RPC 密钥不提供传输加密；需要公网访问 RPC 时请启用 WSS，不需要时不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
 
-构建后可运行 `sh Dockerfile/tests/integration.sh` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。也可通过参数指定要测试的镜像。
+构建后可运行 `sh tests/integration.sh` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。也可通过参数指定要测试的镜像。

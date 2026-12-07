@@ -11,18 +11,23 @@ x-certs:
 
 services:
   aria2ng:
+    container_name: aria2ng
     image: clonewolf/aria2ng:latest
     pull_policy: never
     restart: unless-stopped
     environment:
+      #RPC_SECRET: ""  # 注释可以由容器自动生成，也可取消注释并设置 RPC 密钥
       RPC_PORT: *rpc_port
       LISTEN_PORT: *listen_port
       BT_PORT: *bt_port
       BT_DHT_PORT: *bt_dht_port
-      ENABLE_HTTPS: "true"
-      ENABLE_WSS: "true"
       CERT_FILE: *cert_file
       KEY_FILE: *key_file
+      ENABLE_HTTPS: true
+      ENABLE_WSS: true
+      ENABLE_RECYCLE: true
+      ENABLE_COMPLETED: true
+      ENABLE_RESUME: true
     ports:
       #- host_ip: 127.0.0.1
       - target: *listen_port
