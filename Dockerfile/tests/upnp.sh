@@ -11,6 +11,11 @@ config_dir=$test_dir/config
 cat > "$test_dir/bin/upnpc" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$UPNPC_CALLS"
+echo 'raw upnpc stdout'
+echo 'raw upnpc stderr' >&2
+case "$*" in
+    *"Fail-First"*|*"Test-All"*) [ "${UPNPC_FAIL:-false}" != true ] || exit 42 ;;
+esac
 EOF
 chmod 755 "$test_dir/bin/upnpc"
 export PATH="$test_dir/bin:$PATH"
@@ -29,7 +34,7 @@ UPNP_LIST=$(printf '%s\n%s\n%s' \
     'Aria2-BT-DHT,192.168.1.100,26881,26881,UDP' \
     'Test-All,192.168.1.100,1234,4321,ALL')
 export UPNP_LIST
-sh "$upnp_script" setup "$config_dir" > /dev/null
+sh "$upnp_script" setup "$config_dir" > /dev/null 2>&1
 test "$(grep -cFx 'Aria2-BT-Peer,192.168.1.100,26881,26881,TCP' "$config_dir/upnp.conf")" -eq 1
 test "$(grep -cFx 'Aria2-BT-DHT,192.168.1.100,26881,26881,UDP' "$config_dir/upnp.conf")" -eq 1
 test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 4
@@ -42,14 +47,99 @@ printf '%s\n' \
     'UPNP_ENABLED=true' \
     'Manual,192.168.1.100,80,8080,TCP' > "$config_dir/upnp.conf"
 cp "$config_dir/upnp.conf" "$test_dir/upnp.conf.before"
-sh "$upnp_script" setup "$config_dir" > /dev/null
+sh "$upnp_script" setup "$config_dir" > /dev/null 2>&1
 cmp "$test_dir/upnp.conf.before" "$config_dir/upnp.conf"
 grep -Fxq -- '-e Manual -a 192.168.1.100 80 8080 TCP' "$UPNPC_CALLS"
 
-if UPNP_LIST='Bad,192.168.1.100,80,8080,ALL,EXTRA' \
-    sh "$upnp_script" setup "$config_dir" > /dev/null 2>&1; then
-    echo "Expected malformed UPnP entries to fail" >&2
+# upnpc failures must not stop subsequent entries, including the other ALL protocol.
+printf '%s\n' \
+    'UPNP_ENABLED=true' \
+    'Fail-First,192.168.1.100,80,8080,TCP' \
+    'Test-All,192.168.1.100,1234,4321,ALL' \
+    'Later,192.168.1.100,443,8443,TCP' > "$config_dir/upnp.conf"
+: > "$UPNPC_CALLS"
+UPNPC_FAIL=true sh "$upnp_script" setup "$config_dir" > "$test_dir/debug.log" 2>&1
+grep -Fq 'raw upnpc stdout' "$test_dir/debug.log"
+grep -Fq 'raw upnpc stderr' "$test_dir/debug.log"
+grep -Fq 'UPnP 映射失败：Fail-First TCP' "$test_dir/debug.log"
+grep -Fq 'UPnP 映射失败：Test-All UDP' "$test_dir/debug.log"
+grep -Fq 'UPnP 映射已创建：Later TCP' "$test_dir/debug.log"
+test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 4
+
+: > "$UPNPC_CALLS"
+UPNPC_FAIL=true UPNP_DEBUG=false sh "$upnp_script" setup "$config_dir" > "$test_dir/quiet.log" 2>&1
+if grep -Fq 'raw upnpc' "$test_dir/quiet.log"; then
+    echo "Expected quiet mode to suppress raw upnpc output" >&2
     exit 1
 fi
+grep -Fq 'UPnP 映射失败：Fail-First TCP' "$test_dir/quiet.log"
+grep -Fq 'upnpc 退出码：42' "$test_dir/quiet.log"
+grep -Fq 'UPnP 映射已创建：Later TCP' "$test_dir/quiet.log"
+test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 4
+
+# Invalid entries are reported with their exact source and do not block later mappings.
+printf '%s\n' \
+    'UPNP_ENABLED=true' \
+    'Bad-IP,192.168.1.999,80,8080,TCP' \
+    'Bad-Protocol,192.168.1.100,80,8080,HTTP' \
+    'Bad-Format,192.168.1.100,80' \
+    'Bad-Port,192.168.1.100,0,8080,TCP' \
+    ',192.168.1.100,80,8080,TCP' \
+    'Bad-External,192.168.1.100,80,65536,TCP' \
+    'Valid,192.168.1.100,80,8080,TCP' > "$config_dir/upnp.conf"
+: > "$UPNPC_CALLS"
+UPNP_DEBUG=invalid sh "$upnp_script" setup "$config_dir" > "$test_dir/invalid.log" 2>&1
+grep -Fq 'UPNP_DEBUG 的值无效：invalid' "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:2：IP 地址错误" "$test_dir/invalid.log"
+grep -Fq '条目：Bad-IP,192.168.1.999,80,8080,TCP' "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:3：协议错误" "$test_dir/invalid.log"
+grep -Fq '条目：Bad-Protocol,192.168.1.100,80,8080,HTTP' "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:4：格式错误" "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:5：内部端口错误" "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:6：别名错误" "$test_dir/invalid.log"
+grep -Fq "$config_dir/upnp.conf:7：外部端口错误" "$test_dir/invalid.log"
+test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 1
+grep -Fxq -- '-e Valid -a 192.168.1.100 80 8080 TCP' "$UPNPC_CALLS"
+
+# Invalid environment entries are skipped; valid entries are appended and mapped.
+printf '%s\n' 'UPNP_ENABLED=false' > "$config_dir/upnp.conf"
+UPNP_LIST=$(printf '%s\n%s\n%s' \
+    'Bad,192.168.1.100,80,8080,ALL,EXTRA' \
+    'Bad-IP,192..1.1,80,8080,TCP' \
+    'Good,192.168.1.100,80,8080,UDP')
+export UPNP_LIST
+: > "$UPNPC_CALLS"
+sh "$upnp_script" setup "$config_dir" > "$test_dir/env.log" 2>&1
+grep -Fq 'UPNP_LIST:1：格式错误' "$test_dir/env.log"
+grep -Fq 'UPNP_LIST:2：IP 地址错误' "$test_dir/env.log"
+grep -Fq '条目：Bad-IP,192..1.1,80,8080,TCP' "$test_dir/env.log"
+grep -Fxq 'UPNP_ENABLED=true' "$config_dir/upnp.conf"
+test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 1
+grep -Fxq -- '-e Good -a 192.168.1.100 80 8080 UDP' "$UPNPC_CALLS"
+unset UPNP_LIST
+
+# An invalid or ambiguous enable flag safely skips all mapping.
+printf '%s\n' 'UPNP_ENABLED=maybe' 'Valid,192.168.1.100,80,8080,TCP' > "$config_dir/upnp.conf"
+: > "$UPNPC_CALLS"
+sh "$upnp_script" setup "$config_dir" > "$test_dir/flag.log" 2>&1
+grep -Fq "$config_dir/upnp.conf:1：启用状态错误" "$test_dir/flag.log"
+grep -Fq '内容：UPNP_ENABLED=maybe' "$test_dir/flag.log"
+test ! -s "$UPNPC_CALLS"
+printf '%s\n' 'Valid,192.168.1.100,80,8080,TCP' > "$config_dir/upnp.conf"
+sh "$upnp_script" setup "$config_dir" > "$test_dir/missing.log" 2>&1
+grep -Fq '必须且只能包含一个 UPNP_ENABLED' "$test_dir/missing.log"
+test ! -s "$UPNPC_CALLS"
+printf '%s\n' 'UPNP_ENABLED=true' 'UPNP_ENABLED=false' > "$config_dir/upnp.conf"
+sh "$upnp_script" setup "$config_dir" > "$test_dir/duplicate.log" 2>&1
+grep -Fq "$config_dir/upnp.conf:2：UPNP_ENABLED 重复；内容：UPNP_ENABLED=false" "$test_dir/duplicate.log"
+test ! -s "$UPNPC_CALLS"
+UPNP_LIST='Valid,192.168.1.100,80,8080,TCP' \
+    sh "$upnp_script" setup "$config_dir" > "$test_dir/duplicate-env.log" 2>&1
+grep -Fq "$config_dir/upnp.conf:2：UPNP_ENABLED 重复；内容：UPNP_ENABLED=false" "$test_dir/duplicate-env.log"
+test ! -s "$UPNPC_CALLS"
+
+touch "$test_dir/not-a-directory"
+sh "$upnp_script" setup "$test_dir/not-a-directory/config" > "$test_dir/filesystem.log" 2>&1
+grep -Fq '无法创建 UPnP 配置目录' "$test_dir/filesystem.log"
 
 echo "UPnP checks passed"

@@ -4,45 +4,63 @@ set -eu
 umask 077
 config_dir=${2:-/config/upnp}
 config_file=$config_dir/upnp.conf
+UPNP_DEBUG=${UPNP_DEBUG-true}
 
 fail() {
     echo "❌ $*" >&2
     exit 1
 }
 
+case "$UPNP_DEBUG" in
+    true|false) ;;
+    *)
+        echo "⚠️ UPNP_DEBUG 的值无效：$UPNP_DEBUG（必须为 true 或 false）；使用 true" >&2
+        UPNP_DEBUG=true
+        ;;
+esac
+
 validate_entry() {
     entry=$1
-    if ! printf '%s\n' "$entry" | awk -F, '
-        NF != 5 ||
-        $1 !~ /^[A-Za-z0-9_. -]+$/ ||
-        $2 !~ /^[0-9][0-9.]*$/ ||
-        $3 !~ /^[0-9]+$/ ||
-        $4 !~ /^[0-9]+$/ ||
-        $5 !~ /^(TCP|UDP|ALL)$/ { exit 1 }
+    location=$2
+    if ! reason=$(printf '%s\n' "$entry" | awk -F, '
         {
-            count = split($2, octets, ".")
-            if (count != 4) exit 1
-            for (i = 1; i <= count; i++) {
-                if (octets[i] !~ /^[0-9]+$/) exit 1
-                if (octets[i] < 0 || octets[i] > 255) exit 1
+            if (NF != 5) { print "格式错误：必须包含 5 个逗号分隔的字段"; exit }
+            if ($1 !~ /^[A-Za-z0-9_. -]+$/ || $1 !~ /[^ ]/) {
+                print "别名错误：不能为空，仅支持字母、数字、空格、点、下划线和连字符"; exit
             }
-            if ($3 < 1 || $3 > 65535 || $4 < 1 || $4 > 65535) exit 1
+            count = split($2, octets, ".")
+            if (count != 4) { print "IP 地址错误：必须为有效的 IPv4 地址"; exit }
+            for (i = 1; i <= count; i++) {
+                if (octets[i] !~ /^[0-9]+$/ || length(octets[i]) > 3 || octets[i] > 255) {
+                    print "IP 地址错误：必须为有效的 IPv4 地址"; exit
+                }
+            }
+            if ($3 !~ /^[0-9]+$/ || $3 < 1 || $3 > 65535) {
+                print "内部端口错误：必须为 1 到 65535 的整数"; exit
+            }
+            if ($4 !~ /^[0-9]+$/ || $4 < 1 || $4 > 65535) {
+                print "外部端口错误：必须为 1 到 65535 的整数"; exit
+            }
+            if ($5 !~ /^(TCP|UDP|ALL)$/) {
+                print "协议错误：必须为 TCP、UDP 或 ALL"; exit
+            }
         }
-    '; then
-        fail "UPnP 条目格式无效：$entry（格式：别名,IPv4,内部端口,外部端口,TCP|UDP|ALL）"
+    '); then
+        reason="未知错误：无法校验条目"
+    fi
+    if [ -n "$reason" ]; then
+        echo "⚠️ $location：$reason；条目：$entry" >&2
+        return 1
     fi
 }
 
-validate_list() {
-    printf '%s\n' "$1" | while IFS= read -r entry || [ -n "$entry" ]; do
-        [ -z "$entry" ] || validate_entry "$entry"
-    done
-}
-
 create_config() {
-    mkdir -p "$config_dir"
+    if ! mkdir -p "$config_dir"; then
+        echo "❌ 无法创建 UPnP 配置目录：$config_dir；跳过 UPnP" >&2
+        return 1
+    fi
     if [ ! -f "$config_file" ]; then
-        cat > "$config_file" <<'EOF'
+        if ! cat > "$config_file" <<'EOF'
 # UPnP 配置。设置 UPNP_ENABLED=true 启用；每行添加一条映射。
 UPNP_ENABLED=false
 # 格式：别名,IPv4,内部端口,外部端口,TCP|UDP|ALL
@@ -50,7 +68,15 @@ UPNP_ENABLED=false
 # Aria2-BT-Peer,192.168.1.100,26881,26881,TCP
 # Aria2-BT-DHT,192.168.1.100,26881,26881,UDP
 EOF
+        then
+            echo "❌ 无法创建 UPnP 配置文件：$config_file；跳过 UPnP" >&2
+            return 1
+        fi
         echo "📄 已创建 UPnP 配置：$config_file"
+    fi
+    if [ ! -r "$config_file" ]; then
+        echo "❌ 无法读取 UPnP 配置文件：$config_file；跳过 UPnP" >&2
+        return 1
     fi
 }
 
@@ -60,6 +86,8 @@ enable_config() {
         BEGIN { count = 0 }
         /^UPNP_ENABLED=/ {
             count++
+            if (count > 1)
+                print "⚠️ " FILENAME ":" FNR "：UPNP_ENABLED 重复；内容：" $0 > "/dev/stderr"
             if (count == 1) print "UPNP_ENABLED=true"
             next
         }
@@ -70,18 +98,34 @@ enable_config() {
         }
     ' "$config_file" > "$tmp_file"; then
         rm -f "$tmp_file"
-        fail "UPnP 配置中 UPNP_ENABLED 出现多次：$config_file"
+        echo "❌ 无法启用 UPnP 配置：$config_file；请检查重复开关及文件读写权限" >&2
+        return 1
     fi
-    mv "$tmp_file" "$config_file"
+    if ! mv "$tmp_file" "$config_file"; then
+        rm -f "$tmp_file"
+        echo "❌ 无法更新 UPnP 配置：$config_file；跳过 UPnP" >&2
+        return 1
+    fi
 }
 
 append_env_entries() {
+    env_line=0
     printf '%s\n' "$UPNP_LIST" | while IFS= read -r entry || [ -n "$entry" ]; do
+        env_line=$((env_line + 1))
         [ -z "$entry" ] && continue
-        validate_entry "$entry"
-        if ! awk -v candidate="$entry" '$0 == candidate { found = 1 } END { exit !found }' \
-            "$config_file"; then
-            printf '%s\n' "$entry" >> "$config_file"
+        if ! validate_entry "$entry" "UPNP_LIST:$env_line"; then
+            continue
+        fi
+        if ! found=$(awk -v candidate="$entry" '$0 == candidate { found = 1 } END { print found+0 }' \
+            "$config_file"); then
+            echo "❌ 无法读取 UPnP 配置：$config_file；跳过 UPnP" >&2
+            return 1
+        fi
+        if [ "$found" -eq 0 ]; then
+            if ! printf '%s\n' "$entry" >> "$config_file"; then
+                echo "❌ 无法追加 UPNP_LIST:$env_line 到 $config_file；条目：$entry" >&2
+                return 1
+            fi
         fi
     done
 }
@@ -102,31 +146,50 @@ map_entry() {
     esac
 
     echo "🌐 正在创建 UPnP 映射：$alias $protocol $ip:$internal_port -> $external_port"
-    upnpc -e "$alias" -a "$ip" "$internal_port" "$external_port" "$protocol"
+    status=0
+    if [ "$UPNP_DEBUG" = true ]; then
+        upnpc -e "$alias" -a "$ip" "$internal_port" "$external_port" "$protocol" || status=$?
+    else
+        upnpc -e "$alias" -a "$ip" "$internal_port" "$external_port" "$protocol" \
+            >/dev/null 2>&1 || status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+        echo "✅ UPnP 映射已创建：$alias $protocol $ip:$internal_port -> $external_port"
+    else
+        echo "⚠️ UPnP 映射失败：$alias $protocol $ip:$internal_port -> $external_port（upnpc 退出码：$status）；$config_file:$line_num，条目：$entry；继续处理" >&2
+    fi
 }
 
 configure_and_map() {
-    create_config
+    create_config || return 0
 
     if [ "${UPNP_LIST+x}" = x ]; then
-        validate_list "$UPNP_LIST"
-        enable_config
-        append_env_entries
+        enable_config || return 0
+        append_env_entries || return 0
     fi
 
-    enabled=$(awk -F= '
+    if ! enabled=$(awk -F= '
         /^UPNP_ENABLED=/ {
             count++
+            if (count > 1)
+                print "⚠️ " FILENAME ":" FNR "：UPNP_ENABLED 重复；内容：" $0 > "/dev/stderr"
             value = substr($0, index($0, "=") + 1)
         }
         END {
             if (count != 1) exit 1
             print value
         }
-    ' "$config_file") || fail "UPnP 配置必须且只能包含一个 UPNP_ENABLED：$config_file"
+    ' "$config_file"); then
+        echo "❌ 无法读取 UPnP 启用状态：$config_file 必须且只能包含一个 UPNP_ENABLED；跳过 UPnP" >&2
+        return 0
+    fi
     case "$enabled" in
         true|false) ;;
-        *) fail "UPNP_ENABLED 值无效：$enabled（必须为 true 或 false）" ;;
+        *)
+            awk '/^UPNP_ENABLED=/ { print "⚠️ " FILENAME ":" FNR "：启用状态错误，必须为 true 或 false；内容：" $0 > "/dev/stderr" }' "$config_file"
+            echo "❌ UPnP 启用状态无效；跳过 UPnP" >&2
+            return 0
+            ;;
     esac
 
     if [ "$enabled" = false ]; then
@@ -135,11 +198,15 @@ configure_and_map() {
     fi
 
     found_entry=false
+    line_num=0
     while IFS= read -r entry || [ -n "$entry" ]; do
+        line_num=$((line_num + 1))
         case "$entry" in
             ''|'#'*|UPNP_ENABLED=*) continue ;;
         esac
-        validate_entry "$entry"
+        if ! validate_entry "$entry" "$config_file:$line_num"; then
+            continue
+        fi
         found_entry=true
         old_ifs=$IFS
         IFS=,
