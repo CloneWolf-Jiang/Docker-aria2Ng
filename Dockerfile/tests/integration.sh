@@ -66,6 +66,9 @@ rpc() {
 start
 ready 6800 http
 docker exec "$name" test -s /config/Aria2/best_aria2.txt
+docker exec "$name" test -s /config/upnp/upnp.conf
+docker exec "$name" upnpc -h >/dev/null
+docker exec "$name" grep -Fxq 'bt-enable-lpd=true' /config/Aria2/aria2.conf
 expected_trackers=$(docker exec "$name" /usr/local/bin/tracker-list.sh false \
     /config/Aria2/best_aria2.txt)
 docker exec "$name" grep -Fxq "bt-tracker=$expected_trackers" /config/Aria2/aria2.conf

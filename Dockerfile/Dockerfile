@@ -44,16 +44,18 @@ RUN --mount=type=secret,id=github_token set -eu; \
 FROM alpine:3.22
 
 RUN apk add --no-cache ca-certificates c-ares curl jq libgcc libssh2 libstdc++ \
-    libxml2 nginx openssl sqlite-libs zlib
+    libxml2 miniupnpc nginx openssl sqlite-libs zlib
 COPY --from=build /usr/local/bin/aria2c /usr/local/bin/aria2c
 COPY --from=build /ariang /usr/share/ariang
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY download-hook.sh /usr/local/bin/download-hook.sh
 COPY tracker-list.sh /usr/local/bin/tracker-list.sh
+COPY UPnP/upnp.sh /usr/local/bin/upnp.sh
 COPY best_aria2.txt /usr/share/aria2ng/best_aria2.txt
 COPY best_aria2.txt /config/Aria2/best_aria2.txt
 COPY bt-tracker-LICENSE /usr/share/licenses/aria2ng/bt-tracker-LICENSE
 RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/download-hook.sh /usr/local/bin/tracker-list.sh && \
+    chmod 755 /usr/local/bin/upnp.sh && \
     ln -s download-hook.sh /usr/local/bin/download-hook-complete && \
     ln -s download-hook.sh /usr/local/bin/download-hook-recycle
 

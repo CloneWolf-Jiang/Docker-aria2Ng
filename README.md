@@ -95,6 +95,7 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `LISTEN_PORT` | `6880` | AriaNg 网页端口 |
 | `BT_PORT` | `26881` | BitTorrent TCP 监听端口 |
 | `BT_DHT_PORT` | `26881` | BitTorrent DHT UDP 端口 |
+| `UPNP_LIST` | 未设置 | 每行一条 UPnP 映射：别名、IPv4、内部端口、外部端口和协议（TCP、UDP 或 ALL）；设置后自动启用并追加到配置文件 |
 | `BT_List_FILE` | `https://cf.trackerslist.com/best_aria2.txt` | 每次启动下载的 Tracker 列表地址；设为 `false` 禁用 |
 | `ENABLE_HTTPS` | `false` | 设置为 `true` 启用网页 HTTPS |
 | `ENABLE_WSS` | `false` | 设置为 `true` 让 RPC 使用 HTTPS/WSS（网页仍按 `ENABLE_HTTPS` 决定） |
@@ -102,6 +103,36 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `KEY_FILE` | 无 | 容器内证书私钥文件的绝对路径 |
 
 修改端口时，同时调整 `docker run -p` 的容器端口。使用 HTTPS 或 WSS 时，将证书和私钥挂载到容器内并设置对应路径；任一文件不存在时会记录缺失路径并回退到 HTTP/WS。证书存在但无效时，启动会失败。
+
+BitTorrent Local Peer Discovery 固定启用（Aria2 配置为 `bt-enable-lpd=true`）。UPnP 配置保存在 `/config/upnp/upnp.conf`，首次启动会创建示例文件，默认禁用；不设置 `UPNP_LIST` 时，可自行编辑该文件中的 `UPNP_ENABLED` 和映射条目。设置 `UPNP_LIST` 后会强制启用，并将每行条目追加到文件，重复行不会重复写入。协议支持 `TCP`、`UDP` 和 `ALL`；`ALL` 会分别创建 TCP 与 UDP 映射。示例条目如下：
+
+```text
+UPNP_ENABLED=true
+Aria2-BT-Peer,192.168.1.100,26881,26881,TCP
+Aria2-BT-DHT,192.168.1.100,26881,26881,UDP
+```
+
+配置环境变量时，每行一个条目，例如在 Compose 中：
+
+```yaml
+environment:
+  UPNP_LIST: |-
+    Aria2-BT-Peer,192.168.1.100,26881,26881,TCP
+    Aria2-BT-DHT,192.168.1.100,26881,26881,UDP
+```
+
+UPnP 映射由容器启动时创建；请确保条目中的 IP 和端口可由网关访问。Docker bridge 网络可能无法发现网关的 SSDP 服务，遇到发现失败时需为容器配置合适的网络（例如 `network_mode: host`）。
+
+也可独立构建并运行 `clonewolf/upnp` 镜像：
+
+```sh
+sh /Docker-aria2Ng/Dockerfile/UPnP/build.sh
+docker run -d --name upnp --network host \
+  -v "$PWD/config:/config" \
+  clonewolf/upnp:latest
+```
+
+独立镜像读取相同的 `/config/upnp/upnp.conf` 和 `UPNP_LIST` 环境变量；配置文件中启用 UPnP 后，容器会保持运行。
 
 `/config/Aria2/best_aria2.txt` 是基础及当前 Tracker 列表：首次启动时若该文件不存在，会从镜像复制仓库中的 `Dockerfile/best_aria2.txt`。每次启动时，`BT_List_FILE` 非 `false` 就会下载更新；每次最多等待 5 秒，下载失败或列表无有效地址时重试一次。成功后把提取并规范化的有效地址写回该文件，使之保持最新；失败则保留并使用文件现有内容。支持逗号/空白分隔、逐行 URL、项目符号和 Markdown 链接等常见格式，并剔除不支持的地址（如 WebSocket Tracker）。设置 `BT_List_FILE=false` 会完全跳过网络下载，只校验并使用该文件，方便手动维护，不会覆盖文件内容；文件缺失时会恢复镜像内列表。基础列表取自 [TrackersListCollection](https://github.com/XIU2/TrackersListCollection) 的 `best_aria2.txt`，按 GPL-3.0 发布；许可证随镜像保存在 `/usr/share/licenses/aria2ng/bt-tracker-LICENSE`。
 
@@ -117,3 +148,5 @@ RPC 协议规则：
 未启用 WSS 时，RPC 端口是未加密的 HTTP/WebSocket，RPC 密钥不提供传输加密；需要公网访问 RPC 时请启用 WSS，不需要时不要发布 `6800` 端口，并限制网络访问。网页本身不设登录验证。
 
 构建后可运行 `sh tests/integration.sh` 验证启动、持久化和 HTTPS；测试会创建并清理专用容器及数据卷。也可通过参数指定要测试的镜像。
+
+UPnP 配置与映射脚本可通过 `sh tests/upnp.sh` 单独测试。

@@ -61,6 +61,7 @@ if [ ! -f /config/Aria2/best_aria2.txt ]; then
 fi
 echo "🔄 正在准备 Tracker 列表"
 bt_trackers=$(/usr/local/bin/tracker-list.sh "$BT_List_FILE" /config/Aria2/best_aria2.txt)
+/usr/local/bin/upnp.sh setup
 [ "$ENABLE_RECYCLE" != true ] || mkdir -p /downloads/recycle
 [ "$ENABLE_COMPLETED" != true ] || mkdir -p /downloads/completed
 secret_file=/config/Aria2/rpc.secret
@@ -159,6 +160,7 @@ save-session=/config/Aria2/session
 save-session-interval=30
 listen-port=$BT_PORT
 dht-listen-port=$BT_DHT_PORT
+bt-enable-lpd=true
 dht-file-path=/config/Aria2/dht.dat
 dht-file-path6=/config/Aria2/dht6.dat
 bt-tracker=$bt_trackers
