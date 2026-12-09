@@ -5,6 +5,8 @@ RPC_PORT=${RPC_PORT:-6800}
 LISTEN_PORT=${LISTEN_PORT:-6880}
 BT_PORT=${BT_PORT:-26881}
 BT_DHT_PORT=${BT_DHT_PORT:-26881}
+PEER_ID_PREFIX=${PEER_ID_PREFIX:-}
+PEER_AGENT=${PEER_AGENT:-}
 BT_List_FILE=${BT_List_FILE:-https://cf.trackerslist.com/best_aria2.txt}
 ENABLE_HTTPS=${ENABLE_HTTPS:-false}
 ENABLE_WSS=${ENABLE_WSS:-false}
@@ -51,6 +53,17 @@ for name in ENABLE_RECYCLE ENABLE_COMPLETED ENABLE_RESUME; do
         *) echo "❌ $name 的值无效：$value（必须为 true 或 false）" >&2; exit 1 ;;
     esac
 done
+cr=$(printf '\r')
+for name in PEER_ID_PREFIX PEER_AGENT; do
+    case "$name" in
+        PEER_ID_PREFIX) value=$PEER_ID_PREFIX ;;
+        PEER_AGENT) value=$PEER_AGENT ;;
+    esac
+    case "$value" in
+        *'
+'*|*"$cr"*) echo "❌ $name 不能包含换行符" >&2; exit 1 ;;
+    esac
+done
 
 umask 077
 echo "📁 正在准备配置和下载目录"
@@ -76,7 +89,6 @@ if [ -z "${RPC_SECRET:-}" ]; then
     RPC_SECRET=$(cat "$secret_file")
     generated_secret=true
 fi
-cr=$(printf '\r')
 case "$RPC_SECRET" in
     *'
 '*|*"$cr"*) echo "❌ RPC_SECRET 不能包含换行符" >&2; exit 1 ;;
@@ -136,6 +148,10 @@ if [ "$rpc_tls" = true ]; then
 rpc-certificate=$CERT_FILE
 rpc-private-key=$KEY_FILE"
 fi
+peer_id_config=
+peer_agent_config=
+[ -z "$PEER_ID_PREFIX" ] || peer_id_config="peer-id-prefix=$PEER_ID_PREFIX"
+[ -z "$PEER_AGENT" ] || peer_agent_config="peer-agent=$PEER_AGENT"
 echo "⚙️ 正在生成配置：网页 $web_scheme/$LISTEN_PORT，RPC $rpc_scheme/$RPC_PORT"
 touch /config/Aria2/session
 rm -f /run/aria2ng-shutting-down
@@ -164,6 +180,8 @@ bt-enable-lpd=true
 dht-file-path=/config/Aria2/dht.dat
 dht-file-path6=/config/Aria2/dht6.dat
 bt-tracker=$bt_trackers
+$peer_id_config
+$peer_agent_config
 $aria_tls
 $download_hooks
 EOF

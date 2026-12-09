@@ -95,6 +95,8 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `LISTEN_PORT` | `6880` | AriaNg 网页端口 |
 | `BT_PORT` | `26881` | BitTorrent TCP 监听端口 |
 | `BT_DHT_PORT` | `26881` | BitTorrent DHT UDP 端口 |
+| `PEER_ID_PREFIX` | 未设置 | 可选的 BitTorrent Peer ID 前缀；未设置时使用 Aria2 默认值 |
+| `PEER_AGENT` | 未设置 | 可选的 BitTorrent peer agent 标识；未设置时使用 Aria2 默认值 |
 | `UPNP_LIST` | 未设置 | 每行一条 UPnP 映射：别名、IPv4、内部端口、外部端口和协议（TCP、UDP 或 ALL）；设置后自动启用并追加到配置文件 |
 | `UPNP_DEBUG` | `true` | 是否输出 upnpc 原始日志；设为 `false` 时仅输出映射过程及结果 |
 | `BT_List_FILE` | `https://cf.trackerslist.com/best_aria2.txt` | 每次启动下载的 Tracker 列表地址；设为 `false` 禁用 |
@@ -104,6 +106,8 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `KEY_FILE` | 无 | 容器内证书私钥文件的绝对路径 |
 
 修改端口时，同时调整 `docker run -p` 的容器端口。使用 HTTPS 或 WSS 时，将证书和私钥挂载到容器内并设置对应路径；任一文件不存在时会记录缺失路径并回退到 HTTP/WS。证书存在但无效时，启动会失败。
+
+设置 `PEER_ID_PREFIX` 或 `PEER_AGENT` 后，容器会在启动时将其写入 Aria2 配置；不设置时保留 Aria2 默认值。更改环境变量后需重建容器才能生效。
 
 BitTorrent Local Peer Discovery 固定启用（Aria2 配置为 `bt-enable-lpd=true`）。UPnP 配置保存在 `/config/upnp/upnp.conf`，首次启动会创建示例文件，默认禁用；不设置 `UPNP_LIST` 时，可自行编辑该文件中的 `UPNP_ENABLED` 和映射条目。设置 `UPNP_LIST` 后会强制启用，并将每行条目追加到文件，重复行不会重复写入。协议支持 `TCP`、`UDP` 和 `ALL`；`ALL` 会分别创建 TCP 与 UDP 映射。示例条目如下：
 

@@ -63,7 +63,7 @@ rpc() {
         --data "$1" "http://127.0.0.1:$2/jsonrpc"
 }
 
-start
+start -e PEER_ID_PREFIX=-test123 -e PEER_AGENT=TestAgent/1.0
 ready 6800 http
 docker exec "$name" test -s /config/Aria2/best_aria2.txt
 docker exec "$name" test -s /config/upnp/upnp.conf
@@ -75,6 +75,8 @@ docker exec "$name" grep -Fxq "bt-tracker=$expected_trackers" /config/Aria2/aria
 docker exec "$name" test -d /downloads/recycle
 docker exec "$name" test -d /downloads/completed
 docker exec "$name" grep -Fxq 'continue=true' /config/Aria2/aria2.conf
+docker exec "$name" grep -Fxq 'peer-id-prefix=-test123' /config/Aria2/aria2.conf
+docker exec "$name" grep -Fxq 'peer-agent=TestAgent/1.0' /config/Aria2/aria2.conf
 docker exec "$name" grep -Fxq 'on-download-stop=/usr/local/bin/download-hook-recycle' \
     /config/Aria2/aria2.conf
 docker exec "$name" grep -Fxq 'on-download-complete=/usr/local/bin/download-hook-complete' \
@@ -258,6 +260,10 @@ start
 ready 6800 http
 docker exec "$name" test -d /downloads/recycle
 docker exec "$name" test -d /downloads/completed
+if docker exec "$name" grep -Eq '^peer-(id-prefix|agent)=' /config/Aria2/aria2.conf; then
+    echo "Peer settings must remain unset when their environment variables are omitted" >&2
+    exit 1
+fi
 docker exec "$name" rm /config/Aria2/best_aria2.txt
 docker stop -t 20 "$name" >/dev/null
 docker rm "$name" >/dev/null
@@ -345,6 +351,13 @@ if docker run --name "$name" -e 'RPC_SECRET= secret ' "$image" >/dev/null 2>&1; 
     exit 1
 fi
 docker logs "$name" 2>&1 | grep -q 'RPC_SECRET 不能以空白字符开头或结尾'
+docker rm "$name" >/dev/null
+if docker run --name "$name" -e 'PEER_AGENT=invalid
+on-download-complete=/tmp/injected' "$image" >/dev/null 2>&1; then
+    echo "Expected a newline in PEER_AGENT to be rejected" >&2
+    exit 1
+fi
+docker logs "$name" 2>&1 | grep -q 'PEER_AGENT 不能包含换行符'
 docker rm "$name" >/dev/null
 if docker run --name "$name" -e RPC_PORT=invalid "$image" >/dev/null 2>&1; then
     echo "Expected an invalid RPC port to be rejected" >&2
