@@ -116,12 +116,50 @@ append_env_entries() {
         if ! validate_entry "$entry" "UPNP_LIST:$env_line"; then
             continue
         fi
-        if ! found=$(awk -v candidate="$entry" '$0 == candidate { found = 1 } END { print found+0 }' \
-            "$config_file"); then
+        old_ifs=$IFS
+        IFS=,
+        set -- $entry
+        IFS=$old_ifs
+        alias=$1
+        ip=$2
+        internal_port=$3
+        external_port=$4
+        protocol=$5
+        if ! match_info=$(awk -F, -v alias="$alias" -v ip="$ip" -v protocol="$protocol" \
+            -v internal_port="$internal_port" -v external_port="$external_port" '
+            $1 == alias && $2 == ip && $5 == protocol {
+                count++
+                if ($3 != internal_port || $4 != external_port) changes++
+            }
+            END { print count+0, changes+0 }
+        ' "$config_file"); then
             echo "❌ 无法读取 UPnP 配置：$config_file；跳过 UPnP" >&2
             return 1
         fi
-        if [ "$found" -eq 0 ]; then
+        set -- $match_info
+        matches=$1
+        changes=$2
+        if [ "$matches" -gt 0 ] && [ "$changes" -gt 0 ]; then
+            tmp_file=$config_file.tmp.$$
+            if ! awk -F, -v OFS=, -v alias="$alias" -v ip="$ip" -v protocol="$protocol" \
+                -v internal_port="$internal_port" -v external_port="$external_port" '
+                $1 == alias && $2 == ip && $5 == protocol {
+                    $3 = internal_port
+                    $4 = external_port
+                }
+                { print }
+            ' "$config_file" > "$tmp_file"; then
+                rm -f "$tmp_file"
+                echo "❌ 无法更新 UPnP 配置：$config_file；条目：$entry" >&2
+                return 1
+            fi
+            if ! mv "$tmp_file" "$config_file"; then
+                rm -f "$tmp_file"
+                echo "❌ 无法更新 UPnP 配置：$config_file；条目：$entry" >&2
+                return 1
+            fi
+            echo "🔄 已更新 UPnP 映射：$alias $protocol $ip -> $internal_port:$external_port"
+        elif [ "$matches" -eq 0 ]; then
             if ! printf '%s\n' "$entry" >> "$config_file"; then
                 echo "❌ 无法追加 UPNP_LIST:$env_line 到 $config_file；条目：$entry" >&2
                 return 1

@@ -114,7 +114,7 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 
 `ENABLE_RECYCLE`、`ENABLE_COMPLETED` 和 `ENABLE_RESUME` 只接受 `true` 或 `false`。关闭回收或完成归档后，对应的目录移动功能不会执行；关闭续传后，Aria2 仍会保存任务会话，但重启后不会续传未完成任务。
 
-BitTorrent Local Peer Discovery 固定启用（Aria2 配置为 `bt-enable-lpd=true`）。UPnP 配置保存在 `/config/upnp/upnp.conf`，首次启动会创建示例文件，默认禁用；不设置 `UPNP_LIST` 时，可自行编辑该文件中的 `UPNP_ENABLED` 和映射条目。设置 `UPNP_LIST` 后会强制启用，并将每行条目追加到文件，重复行不会重复写入。协议支持 `TCP`、`UDP` 和 `ALL`；`ALL` 会分别创建 TCP 与 UDP 映射。示例条目如下：
+BitTorrent Local Peer Discovery 固定启用（Aria2 配置为 `bt-enable-lpd=true`）。UPnP 配置保存在 `/config/upnp/upnp.conf`，首次启动会创建示例文件，默认禁用；不设置 `UPNP_LIST` 时，可自行编辑该文件中的 `UPNP_ENABLED` 和映射条目。设置 `UPNP_LIST` 后会强制启用：当条目的名称、IP 和协议与已有配置相同时，会更新该映射的内部和外部端口；否则作为新映射追加，同一条目不会重复写入。协议支持 `TCP`、`UDP` 和 `ALL`；`ALL` 会分别创建 TCP 与 UDP 映射。示例条目如下：
 
 ```text
 UPNP_ENABLED=true
@@ -133,7 +133,7 @@ environment:
 
 UPnP 映射由容器启动时创建；请确保条目中的 IP 和端口可由网关访问。Docker bridge 网络可能无法发现网关的 SSDP 服务，遇到发现失败时需为容器配置合适的网络（例如 `network_mode: host`）。`UPNP_DEBUG` 默认启用，会输出 upnpc 的标准输出和错误；设为 `false` 后仅输出每条映射的开始、成功或失败及退出码。单条映射失败不会导致容器退出，并会继续尝试其他映射，但不会自动重试；排查问题可开启 `UPNP_DEBUG` 并重启容器。映射成功不代表目标服务或端口一定可连接。
 
-配置条目的格式、别名、IP、端口或协议有误时，日志会显示来源、行号、原始条目和原因，并跳过错误条目、继续处理其他条目。无效的 `UPNP_LIST` 条目不会写入配置文件；有效条目仍会追加。`UPNP_DEBUG` 值无效时会记录警告并按 `true` 处理。配置文件的启用状态缺失、无效或重复，或者文件无法读写时，会记录错误并跳过 UPnP，而不会因此使容器退出；请修复配置后重启容器。
+配置条目的格式、别名、IP、端口或协议有误时，日志会显示来源、行号、原始条目和原因，并跳过错误条目、继续处理其他条目。无效的 `UPNP_LIST` 条目不会写入配置文件；有效条目会追加或更新相同名称、IP 和协议的现有映射。`UPNP_DEBUG` 值无效时会记录警告并按 `true` 处理。配置文件的启用状态缺失、无效或重复，或者文件无法读写时，会记录错误并跳过 UPnP，而不会因此使容器退出；请修复配置后重启容器。
 
 也可独立构建并运行 `clonewolf/upnp` 镜像：
 

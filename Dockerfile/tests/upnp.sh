@@ -28,7 +28,8 @@ grep -Fxq '# Aria2-BT-Peer,192.168.1.100,26881,26881,TCP' "$config_dir/upnp.conf
 grep -Fxq '# Aria2-BT-DHT,192.168.1.100,26881,26881,UDP' "$config_dir/upnp.conf"
 test ! -e "$UPNPC_CALLS"
 
-# Environment entries enable mappings, append once, and expand ALL into both protocols.
+# Environment entries enable mappings, update matching ports, append distinct mappings,
+# and expand ALL into both protocols.
 UPNP_LIST=$(printf '%s\n%s\n%s' \
     'Aria2-BT-Peer,192.168.1.100,26881,26881,TCP' \
     'Aria2-BT-DHT,192.168.1.100,26881,26881,UDP' \
@@ -40,6 +41,24 @@ test "$(grep -cFx 'Aria2-BT-DHT,192.168.1.100,26881,26881,UDP' "$config_dir/upnp
 test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 4
 grep -Fxq -- '-e Test-All -a 192.168.1.100 1234 4321 TCP' "$UPNPC_CALLS"
 grep -Fxq -- '-e Test-All -a 192.168.1.100 1234 4321 UDP' "$UPNPC_CALLS"
+
+# Matching name, IP, and protocol update ports; another protocol remains independent.
+UPNP_LIST=$(printf '%s\n%s' \
+    'Aria2-BT-Peer,192.168.1.100,16881,16881,TCP' \
+    'Aria2-BT-Peer,192.168.1.100,26881,26881,UDP')
+export UPNP_LIST
+: > "$UPNPC_CALLS"
+sh "$upnp_script" setup "$config_dir" > "$test_dir/update.log" 2>&1
+test "$(grep -cFx 'Aria2-BT-Peer,192.168.1.100,16881,16881,TCP' "$config_dir/upnp.conf")" -eq 1
+test "$(grep -cFx 'Aria2-BT-Peer,192.168.1.100,26881,26881,UDP' "$config_dir/upnp.conf")" -eq 1
+if grep -Fxq 'Aria2-BT-Peer,192.168.1.100,26881,26881,TCP' "$config_dir/upnp.conf"; then
+    echo "Expected the matching TCP mapping ports to be updated" >&2
+    exit 1
+fi
+grep -Fq '已更新 UPnP 映射：Aria2-BT-Peer TCP 192.168.1.100 -> 16881:16881' "$test_dir/update.log"
+test "$(wc -l < "$UPNPC_CALLS" | tr -d ' ')" -eq 5
+grep -Fxq -- '-e Aria2-BT-Peer -a 192.168.1.100 16881 16881 TCP' "$UPNPC_CALLS"
+grep -Fxq -- '-e Aria2-BT-Peer -a 192.168.1.100 26881 26881 UDP' "$UPNPC_CALLS"
 
 # Without UPNP_LIST, the config remains user-managed and is not rewritten.
 unset UPNP_LIST
