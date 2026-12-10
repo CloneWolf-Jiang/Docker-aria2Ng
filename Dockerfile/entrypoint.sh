@@ -206,6 +206,7 @@ EOF
 nginx -t -c /config/AriaNg/nginx.conf
 aria_pid=
 nginx_pid=
+upnp_pid=
 cleanup() {
     trap - TERM INT
     if [ -n "$nginx_pid" ] || [ -n "$aria_pid" ]; then
@@ -214,12 +215,16 @@ cleanup() {
     touch /run/aria2ng-shutting-down
     [ -z "$nginx_pid" ] || kill -TERM "$nginx_pid" 2>/dev/null || true
     [ -z "$aria_pid" ] || kill -TERM "$aria_pid" 2>/dev/null || true
+    [ -z "$upnp_pid" ] || kill -TERM "$upnp_pid" 2>/dev/null || true
     [ -z "$nginx_pid" ] || wait "$nginx_pid" 2>/dev/null || true
     [ -z "$aria_pid" ] || wait "$aria_pid" 2>/dev/null || true
+    [ -z "$upnp_pid" ] || wait "$upnp_pid" 2>/dev/null || true
 }
 trap 'exit 0' TERM INT
 trap cleanup EXIT
 
+/usr/local/bin/upnp.sh refresh &
+upnp_pid=$!
 echo "▶️ 正在启动 Aria2 和 AriaNg"
 aria2c --conf-path=/config/Aria2/aria2.conf &
 aria_pid=$!

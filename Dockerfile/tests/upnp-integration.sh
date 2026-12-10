@@ -28,10 +28,21 @@ wait_for_log() {
     exit 1
 }
 
+wait_for_retry() {
+    for attempt in $(seq 1 60); do
+        count=$(docker logs "$name" 2>&1 | grep -Fc 'UPnP 映射失败：Offline TCP' || true)
+        [ "$count" -ge 2 ] && return
+        sleep 1
+    done
+    docker logs "$name" >&2
+    exit 1
+}
+
 entry='Offline,192.168.1.100,26881,26881,TCP'
 docker run -d --name "$name" --network none --restart unless-stopped \
-    --tmpfs /config -e "UPNP_LIST=$entry" -e UPNP_DEBUG=false "$standalone_image" >/dev/null
+    --tmpfs /config -e "UPNP_LIST=$entry" -e UPNP_DEBUG=false -e UPNP_INTERVAL=1 "$standalone_image" >/dev/null
 wait_for_log 'UPnP 映射失败：Offline TCP'
+wait_for_retry
 test "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$name")" = 'true 0'
 if docker logs "$name" 2>&1 | grep -Fq 'No IGD UPnP Device found'; then
     echo "Quiet mode exposed raw upnpc output" >&2
@@ -54,8 +65,9 @@ docker rm -f "$name" >/dev/null
 docker run -d --name "$name" --network none --restart unless-stopped \
     --tmpfs /config --tmpfs /downloads \
     -e "UPNP_LIST=Bad,192.168.1.100,80,8080,HTTP
-$entry" -e BT_List_FILE=false -e RPC_SECRET=test "$aria_image" >/dev/null
+$entry" -e BT_List_FILE=false -e RPC_SECRET=test -e UPNP_INTERVAL=1 "$aria_image" >/dev/null
 wait_for_log 'Aria2 和 AriaNg 已启动并就绪'
+wait_for_retry
 docker logs "$name" 2>&1 | grep -Fq 'UPNP_LIST:1：协议错误'
 docker logs "$name" 2>&1 | grep -Fq 'UPnP 映射失败：Offline TCP'
 docker logs "$name" 2>&1 | grep -Fq 'No IGD UPnP Device found'

@@ -102,6 +102,7 @@ Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；�
 | `ENABLE_RESUME` | `true` | 是否续传未完成任务；设为 `false` 时不续传 |
 | `UPNP_LIST` | 未设置 | 每行一条 UPnP 映射：别名、IPv4、内部端口、外部端口和协议（TCP、UDP 或 ALL）；设置后自动启用并追加到配置文件 |
 | `UPNP_DEBUG` | `true` | 是否输出 upnpc 原始日志；设为 `false` 时仅输出映射过程及结果 |
+| `UPNP_INTERVAL` | `600` | UPnP 映射重新发布间隔，单位为秒 |
 | `BT_List_FILE` | `https://cf.trackerslist.com/best_aria2.txt` | 每次启动下载的 Tracker 列表地址；设为 `false` 禁用 |
 | `ENABLE_HTTPS` | `false` | 设置为 `true` 启用网页 HTTPS |
 | `ENABLE_WSS` | `false` | 设置为 `true` 让 RPC 使用 HTTPS/WSS（网页仍按 `ENABLE_HTTPS` 决定） |
@@ -131,9 +132,9 @@ environment:
     Aria2-BT-DHT,192.168.1.100,26881,26881,UDP
 ```
 
-UPnP 映射由容器启动时创建；请确保条目中的 IP 和端口可由网关访问。Docker bridge 网络可能无法发现网关的 SSDP 服务，遇到发现失败时需为容器配置合适的网络（例如 `network_mode: host`）。`UPNP_DEBUG` 默认启用，会输出 upnpc 的标准输出和错误；设为 `false` 后仅输出每条映射的开始、成功或失败及退出码。单条映射失败不会导致容器退出，并会继续尝试其他映射，但不会自动重试；排查问题可开启 `UPNP_DEBUG` 并重启容器。映射成功不代表目标服务或端口一定可连接。
+UPnP 映射在容器启动时创建，之后每隔 `UPNP_INTERVAL` 秒重新发布一次（默认 600 秒，即 10 分钟），包括重试失败的映射。首次发布和应用初始化完成后开始计时，之后每轮发布完成后重新计时；间隔接受 1 至 2147483647 的整数秒，值无效时记录警告并使用默认值。每轮重新读取配置，设置了 `UPNP_LIST` 时仍会按环境变量启用和更新映射。请确保条目中的 IP 和端口可由网关访问。Docker bridge 网络可能无法发现网关的 SSDP 服务，遇到发现失败时需为容器配置合适的网络（例如 `network_mode: host`）。`UPNP_DEBUG` 默认启用，会输出 upnpc 的标准输出和错误；设为 `false` 后仅输出每条映射的开始、成功或失败及退出码。单条映射失败不会导致容器退出，并会继续尝试其他映射；排查问题可开启 `UPNP_DEBUG`。映射成功不代表目标服务或端口一定可连接。
 
-配置条目的格式、别名、IP、端口或协议有误时，日志会显示来源、行号、原始条目和原因，并跳过错误条目、继续处理其他条目。无效的 `UPNP_LIST` 条目不会写入配置文件；有效条目会追加或更新相同名称、IP 和协议的现有映射。`UPNP_DEBUG` 值无效时会记录警告并按 `true` 处理。配置文件的启用状态缺失、无效或重复，或者文件无法读写时，会记录错误并跳过 UPnP，而不会因此使容器退出；请修复配置后重启容器。
+配置条目的格式、别名、IP、端口或协议有误时，日志会显示来源、行号、原始条目和原因，并跳过错误条目、继续处理其他条目。无效的 `UPNP_LIST` 条目不会写入配置文件；有效条目会追加或更新相同名称、IP 和协议的现有映射。`UPNP_DEBUG` 值无效时会记录警告并按 `true` 处理。配置文件的启用状态缺失、无效或重复，或者文件无法读写时，会记录错误并跳过本轮 UPnP 发布，而不会因此使容器退出；修复配置后会在下一轮重试。
 
 也可独立构建并运行 `clonewolf/upnp` 镜像：
 
@@ -144,7 +145,7 @@ docker run -d --name upnp --network host \
   clonewolf/upnp:latest
 ```
 
-独立镜像读取相同的 `/config/upnp/upnp.conf`、`UPNP_LIST` 和 `UPNP_DEBUG` 环境变量；无论是否启用 UPnP，容器都会保持运行。
+独立镜像读取相同的 `/config/upnp/upnp.conf`、`UPNP_LIST`、`UPNP_DEBUG` 和 `UPNP_INTERVAL` 环境变量；无论是否启用 UPnP，容器都会保持运行。
 
 `/config/Aria2/best_aria2.txt` 是基础及当前 Tracker 列表：首次启动时若该文件不存在，会从镜像复制仓库中的 `Dockerfile/best_aria2.txt`。每次启动时，`BT_List_FILE` 非 `false` 就会下载更新；每次最多等待 5 秒，下载失败或列表无有效地址时重试一次。成功后把提取并规范化的有效地址写回该文件，使之保持最新；失败则保留并使用文件现有内容。支持逗号/空白分隔、逐行 URL、项目符号和 Markdown 链接等常见格式，并剔除不支持的地址（如 WebSocket Tracker）。设置 `BT_List_FILE=false` 会完全跳过网络下载，只校验并使用该文件，方便手动维护，不会覆盖文件内容；文件缺失时会恢复镜像内列表。基础列表取自 [TrackersListCollection](https://github.com/XIU2/TrackersListCollection) 的 `best_aria2.txt`，按 GPL-3.0 发布；许可证随镜像保存在 `/usr/share/licenses/aria2ng/bt-tracker-LICENSE`。
 

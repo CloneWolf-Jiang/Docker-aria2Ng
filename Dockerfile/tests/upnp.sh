@@ -4,7 +4,15 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 upnp_script=$script_dir/../UPnP/upnp.sh
 test_dir=$(mktemp -d)
-trap 'rm -rf "$test_dir"' EXIT
+upnp_pid=
+cleanup() {
+    if [ -n "$upnp_pid" ]; then
+        kill "$upnp_pid" 2>/dev/null || true
+        wait "$upnp_pid" 2>/dev/null || true
+    fi
+    rm -rf "$test_dir"
+}
+trap cleanup EXIT
 
 mkdir "$test_dir/bin"
 config_dir=$test_dir/config
@@ -160,5 +168,61 @@ test ! -s "$UPNPC_CALLS"
 touch "$test_dir/not-a-directory"
 sh "$upnp_script" setup "$test_dir/not-a-directory/config" > "$test_dir/filesystem.log" 2>&1
 grep -Fq '无法创建 UPnP 配置目录' "$test_dir/filesystem.log"
+
+# Run mode maps immediately, retries failures, and reads the current configuration.
+printf '%s\n' 'UPNP_ENABLED=true' 'Fail-First,192.168.1.100,80,8080,TCP' > "$config_dir/upnp.conf"
+: > "$UPNPC_CALLS"
+UPNP_INTERVAL=1 UPNPC_FAIL=true UPNP_DEBUG=false sh "$upnp_script" run "$config_dir" > "$test_dir/run.log" 2>&1 &
+upnp_pid=$!
+for attempt in $(seq 1 100); do
+    [ "$(wc -l < "$UPNPC_CALLS")" -ge 2 ] && grep -Fq 'UPnP 映射失败：Fail-First TCP' "$test_dir/run.log" && break
+    sleep 0.05
+done
+test "$(wc -l < "$UPNPC_CALLS")" -ge 2
+grep -Fq 'UPnP 映射失败：Fail-First TCP' "$test_dir/run.log"
+printf '%s\n' 'UPNP_ENABLED=true' 'Updated,192.168.1.100,443,8443,TCP' > "$config_dir/upnp.conf"
+for attempt in $(seq 1 100); do
+    grep -Fq -- '-e Updated -a 192.168.1.100 443 8443 TCP' "$UPNPC_CALLS" && break
+    sleep 0.05
+done
+grep -Fq -- '-e Updated -a 192.168.1.100 443 8443 TCP' "$UPNPC_CALLS"
+kill "$upnp_pid"
+wait "$upnp_pid"
+upnp_pid=
+
+# Refresh mode waits before mapping, using the default or validated interval.
+cat > "$test_dir/bin/sleep" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" > "$SLEEP_CALL"
+exec /bin/sleep 30
+EOF
+chmod 755 "$test_dir/bin/sleep"
+export SLEEP_CALL="$test_dir/sleep-call"
+for interval in default 7 2147483647 '' 0 -1 2147483648; do
+    rm -f "$SLEEP_CALL"
+    : > "$UPNPC_CALLS"
+    if [ "$interval" = default ]; then
+        env -u UPNP_INTERVAL sh "$upnp_script" refresh "$config_dir" > "$test_dir/interval.log" 2>&1 &
+    else
+        UPNP_INTERVAL=$interval sh "$upnp_script" refresh "$config_dir" > "$test_dir/interval.log" 2>&1 &
+    fi
+    upnp_pid=$!
+    for attempt in $(seq 1 100); do
+        [ -s "$SLEEP_CALL" ] && break
+        /bin/sleep 0.05
+    done
+    case "$interval" in
+        7|2147483647) grep -Fxq "$interval" "$SLEEP_CALL" ;;
+        default) grep -Fxq 600 "$SLEEP_CALL" ;;
+        *)
+            grep -Fxq 600 "$SLEEP_CALL"
+            grep -Fq 'UPNP_INTERVAL 的值无效' "$test_dir/interval.log"
+            ;;
+    esac
+    test ! -s "$UPNPC_CALLS"
+    kill "$upnp_pid"
+    wait "$upnp_pid"
+    upnp_pid=
+done
 
 echo "UPnP checks passed"

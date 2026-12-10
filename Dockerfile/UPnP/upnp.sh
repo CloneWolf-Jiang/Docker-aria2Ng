@@ -256,15 +256,44 @@ configure_and_map() {
     [ "$found_entry" = true ] || echo "ℹ️ UPnP 已启用，但没有配置映射"
 }
 
+refresh_loop() {
+    UPNP_INTERVAL=${UPNP_INTERVAL-600}
+    case "$UPNP_INTERVAL" in
+        ''|*[!0-9]*) valid_interval=false ;;
+        *)
+            if awk -v interval="$UPNP_INTERVAL" 'BEGIN { exit !(interval + 0 >= 1 && interval + 0 <= 2147483647) }'; then
+                valid_interval=true
+            else
+                valid_interval=false
+            fi
+            ;;
+    esac
+    if [ "$valid_interval" = false ]; then
+        echo "⚠️ UPNP_INTERVAL 的值无效：$UPNP_INTERVAL（必须为 1 到 2147483647 的整数秒）；使用 600 秒" >&2
+        UPNP_INTERVAL=600
+    fi
+
+    sleep_pid=
+    trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; wait "$sleep_pid" 2>/dev/null || true; fi; exit 0' TERM INT
+    while :; do
+        sleep "$UPNP_INTERVAL" &
+        sleep_pid=$!
+        wait "$sleep_pid"
+        sleep_pid=
+        configure_and_map
+    done
+}
+
 case "${1:-setup}" in
     setup)
         configure_and_map
         ;;
     run)
         configure_and_map
-        while :; do
-            sleep 3600
-        done
+        refresh_loop
+        ;;
+    refresh)
+        refresh_loop
         ;;
     *)
         fail "未知模式：$1"
