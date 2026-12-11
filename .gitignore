@@ -1,0 +1,2 @@
+# Ignore GitHub token in Dockerfile
+Dockerfile/github-token
