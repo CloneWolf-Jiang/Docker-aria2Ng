@@ -49,6 +49,7 @@ jobs:
           gh api repos/mayswind/AriaNg/releases/latest > "$RUNNER_TEMP/ariang-release.json"
           aria2_tag=$(jq -er '.tag_name' "$RUNNER_TEMP/aria2-release.json")
           ariang_version=$(jq -er '.tag_name' "$RUNNER_TEMP/ariang-release.json")
+          actual_ariang_version=$(sudo docker run --rm --entrypoint cat "$IMAGE_NAME" /usr/share/aria2ng/ariang-version)
           aria2_version=${aria2_tag#release-}
           if [[ "$aria2_tag" != "release-$aria2_version" || ! "$aria2_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
              [[ ! "$ariang_version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
@@ -58,6 +59,10 @@ jobs:
           actual_version=$(sudo docker run --rm --entrypoint aria2c "$IMAGE_NAME" --version | sed -n '1p')
           if [[ "$actual_version" != "aria2 version $aria2_version" ]]; then
             echo "镜像中的 Aria2 与最新发布不一致：$actual_version，预期 $aria2_version" >&2
+            exit 1
+          fi
+          if [[ "$actual_ariang_version" != "$ariang_version" ]]; then
+            echo "镜像中的 AriaNg 版本不一致：$actual_ariang_version，预期 $ariang_version" >&2
             exit 1
           fi
           miniupnpc_package=$(sudo docker run --rm --entrypoint apk "$IMAGE_NAME" info -v -e miniupnpc)
@@ -90,13 +95,30 @@ jobs:
           set -o pipefail
           sudo docker image save "$IMAGE_NAME" | gzip -c > aria2ng-linux-amd64.tar.gz
 
-      - name: 发布镜像
+      - name: 发布到 Docker Hub
+        id: dockerhub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          RELEASE_TAG: ${{ steps.versions.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result_file=$(mktemp "$RUNNER_TEMP/dockerhub-repository.XXXXXX")
+          trap 'rm -f "$result_file"' EXIT
+          sudo -H --preserve-env=DOCKERHUB_USERNAME,DOCKERHUB_TOKEN \
+            sh ./Dockerfile/publish.sh "$IMAGE_NAME" "$RELEASE_TAG" "$result_file"
+          echo "repository=$(cat "$result_file")" >> "$GITHUB_OUTPUT"
+
+      - name: 发布 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           ARIA2_VERSION: ${{ steps.versions.outputs.aria2 }}
           ARIANG_VERSION: ${{ steps.versions.outputs.ariang }}
           MINIUPNPC_VERSION: ${{ steps.versions.outputs.miniupnpc }}
           RELEASE_TAG: ${{ steps.versions.outputs.tag }}
+          DOCKERHUB_REPOSITORY: ${{ steps.dockerhub.outputs.repository }}
         shell: bash
         run: |
           set -euo pipefail
@@ -109,6 +131,7 @@ jobs:
           镜像构建源码：\`$GITHUB_SHA\`
 
           下载后使用 \`docker load -i aria2ng-linux-amd64.tar.gz\` 导入镜像。
+          也可运行 \`docker pull $DOCKERHUB_REPOSITORY:$RELEASE_TAG\`。
 
           ### 本地构建
 

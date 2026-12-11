@@ -82,6 +82,25 @@ docker run -d --name aria2ng \
 
 Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；发布 Release 仍使用 Actions 自带的 `GITHUB_TOKEN`。
 
+### 发布到 Docker Hub
+
+“构建镜像” Actions 在验证镜像后优先推送到 `clonewolf/aria2ng`；该仓库不存在或账号无写入权限时，自动改用 `DOCKERHUB_USERNAME/aria2ng`，并输出实际仓库。两个目标仓库至少要有一个已创建且账号具有写入权限；公开发布前请在 Docker Hub 确认仓库的可见性。配置 GitHub Actions secrets `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`，令牌需要仓库写入权限。
+
+成功后发布 `latest` 和 `aria2-<Aria2版本>-ariang-<AriaNg版本>` 标签，更新该仓库简介，再创建或更新 GitHub Release。两个标签均可能覆盖已有内容。认证、网络或 Docker Hub 服务异常及推送失败不会触发切换；任何一步失败都会报错，之前已完成的推送不会自动撤销。
+
+本地发布需要 Docker、curl 和 jq。先按上述方法构建镜像，再在 Bash 中执行（输入的 Docker Hub 令牌不会显示）：
+
+```bash
+export DOCKERHUB_USERNAME='Docker Hub 用户名'
+read -r -s -p '请输入 Docker Hub 访问令牌: ' DOCKERHUB_TOKEN
+echo
+export DOCKERHUB_TOKEN
+sh /Docker-aria2Ng/Dockerfile/publish.sh
+unset DOCKERHUB_USERNAME DOCKERHUB_TOKEN
+```
+
+脚本使用临时 Docker 登录配置，并从镜像读取实际版本生成标签；旧镜像缺少版本信息时需先重新构建。可传入本地镜像名作为第一个参数。需要发布到其他 Docker Hub 仓库时，可设置 `DOCKERHUB_REPOSITORY=用户名/仓库名`；该仓库应事先创建并授予账号写权限，指定其他仓库后不会自动切换。仓库简介来自 `Dockerfile/dockerhub-description.md`，每次发布会覆盖 Docker Hub 上已有的简介。
+
 使用 `docker logs aria2ng` 查看中文启动日志及首次成功启动时的“已生成 RPC_SECRET”密钥。密钥保存在 `/config/Aria2/rpc.secret`，重建容器时复用；请妥善保护配置目录和容器日志。也可在创建容器时通过 `-e RPC_SECRET=...` 指定密钥，指定值优先于已保存的自动生成密钥。由于 Aria2 会裁剪配置值，密钥不能以空白字符开头或结尾，也不能包含换行符。不要将密钥写入镜像。
 
 `docker logs -f aria2ng` 可持续查看 Tracker 更新、文件回收和完成归档等节点日志。镜像构建日志则显示在运行 `Dockerfile/build.sh` 的终端。

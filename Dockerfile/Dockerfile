@@ -36,7 +36,9 @@ RUN --mount=type=secret,id=github_token set -eu; \
     else \
         curl -fsSL https://api.github.com/repos/mayswind/AriaNg/releases/latest -o ariang-release.json; \
     fi; \
-    url="$(jq -er '.assets[] | select(.name | test("^AriaNg-[0-9.]+\\.zip$")) | .browser_download_url' ariang-release.json)"; \
+    ariang_version="$(jq -er '.tag_name | select(test("^[0-9]+(\\.[0-9]+)+$"))' ariang-release.json)"; \
+    printf '%s\n' "$ariang_version" > /build/ariang-version; \
+    url="$(jq -er --arg name "AriaNg-$ariang_version.zip" '.assets[] | select(.name == $name) | .browser_download_url' ariang-release.json)"; \
     curl -fsSL "$url" -o ariang.zip; \
     mkdir /ariang && unzip -q ariang.zip -d /ariang; \
     test -f /ariang/index.html
@@ -47,6 +49,7 @@ RUN apk add --no-cache ca-certificates c-ares curl jq libgcc libssh2 libstdc++ \
     libxml2 miniupnpc nginx openssl sqlite-libs zlib
 COPY --from=build /usr/local/bin/aria2c /usr/local/bin/aria2c
 COPY --from=build /ariang /usr/share/ariang
+COPY --from=build /build/ariang-version /usr/share/aria2ng/ariang-version
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY download-hook.sh /usr/local/bin/download-hook.sh
 COPY tracker-list.sh /usr/local/bin/tracker-list.sh
