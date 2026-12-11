@@ -1,2 +1,4 @@
 # Ignore GitHub token in Dockerfile
+/test-bt-ports.sh
+/Compose/compose.yml
 Dockerfile/github-token
