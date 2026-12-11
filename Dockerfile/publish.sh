@@ -15,6 +15,27 @@ if [ -z "${DOCKERHUB_USERNAME:-}" ] || [ -z "${DOCKERHUB_TOKEN:-}" ]; then
     echo "❌ 必须设置 DOCKERHUB_USERNAME 和 DOCKERHUB_TOKEN。" >&2
     exit 1
 fi
+for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+    case "$name" in
+        DOCKERHUB_USERNAME) value=$DOCKERHUB_USERNAME ;;
+        DOCKERHUB_TOKEN) value=$DOCKERHUB_TOKEN ;;
+    esac
+    normalized=${value#"${value%%[![:space:]]*}"}
+    normalized=${normalized%"${normalized##*[![:space:]]}"}
+    if [ "$value" != "$normalized" ]; then
+        echo "⚠️ $name 首尾包含空白字符；已移除，请更新保存的凭据。" >&2
+    fi
+    case "$normalized" in
+        ''|*[[:space:]]*)
+            echo "❌ $name 不能为空或包含内部空白字符，请检查凭据。" >&2
+            exit 1
+            ;;
+    esac
+    case "$name" in
+        DOCKERHUB_USERNAME) DOCKERHUB_USERNAME=$normalized; export DOCKERHUB_USERNAME ;;
+        DOCKERHUB_TOKEN) DOCKERHUB_TOKEN=$normalized; export DOCKERHUB_TOKEN ;;
+    esac
+done
 if ! printf '%s\n' "$repository" | grep -Eq '^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$'; then
     echo "❌ Docker Hub 仓库名无效：$repository（需要 namespace/repository）" >&2
     exit 1
@@ -50,9 +71,14 @@ mkdir "$DOCKER_CONFIG"
 
 printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
 jq -n '{identifier: env.DOCKERHUB_USERNAME, secret: env.DOCKERHUB_TOKEN}' > "$temp_dir/auth.json"
-if ! curl -fsS -H 'Content-Type: application/json' --data-binary "@$temp_dir/auth.json" \
-    https://hub.docker.com/v2/auth/token > "$temp_dir/token.json"; then
-    echo "❌ Docker Hub API 认证失败，未推送镜像。" >&2
+if ! auth_status=$(curl -sS -o "$temp_dir/token.json" -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data-binary "@$temp_dir/auth.json" \
+    https://hub.docker.com/v2/auth/token); then
+    echo "❌ 无法连接 Docker Hub API，未推送镜像。" >&2
+    exit 1
+fi
+if [ "$auth_status" != 200 ]; then
+    echo "❌ Docker Hub API 认证失败（HTTP $auth_status），未推送镜像；请检查用户名和令牌是否正确、有效，且允许访问 Docker Hub API。" >&2
     exit 1
 fi
 if ! jq -er '.access_token | select(type == "string" and length > 0) | "Authorization: Bearer " + .' \

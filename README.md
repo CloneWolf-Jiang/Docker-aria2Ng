@@ -99,7 +99,7 @@ sh /Docker-aria2Ng/Dockerfile/publish.sh
 unset DOCKERHUB_USERNAME DOCKERHUB_TOKEN
 ```
 
-脚本使用临时 Docker 登录配置，并从镜像读取实际版本生成标签；旧镜像缺少版本信息时需先重新构建。可传入本地镜像名作为第一个参数。需要发布到其他 Docker Hub 仓库时，可设置 `DOCKERHUB_REPOSITORY=用户名/仓库名`；该仓库应事先创建并授予账号写权限，指定其他仓库后不会自动切换。仓库简介来自 `Dockerfile/dockerhub-description.md`，每次发布会覆盖 Docker Hub 上已有的简介。
+脚本使用临时 Docker 登录配置，并从镜像读取实际版本生成标签；旧镜像缺少版本信息时需先重新构建。Docker Hub 用户名或令牌首尾有空白时会警告并移除；内部含空白则拒绝发布，请修正保存的凭据。API 认证仍失败时，请检查用户名和令牌是否正确、有效，并确认其能访问 Docker Hub API。可传入本地镜像名作为第一个参数。需要发布到其他 Docker Hub 仓库时，可设置 `DOCKERHUB_REPOSITORY=用户名/仓库名`；该仓库应事先创建并授予账号写权限，指定其他仓库后不会自动切换。仓库简介来自 `Dockerfile/dockerhub-description.md`，每次发布会覆盖 Docker Hub 上已有的简介。
 
 使用 `docker logs aria2ng` 查看中文启动日志及首次成功启动时的“已生成 RPC_SECRET”密钥。密钥保存在 `/config/Aria2/rpc.secret`，重建容器时复用；请妥善保护配置目录和容器日志。也可在创建容器时通过 `-e RPC_SECRET=...` 指定密钥，指定值优先于已保存的自动生成密钥。由于 Aria2 会裁剪配置值，密钥不能以空白字符开头或结尾，也不能包含换行符。不要将密钥写入镜像。
 

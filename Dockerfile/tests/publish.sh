@@ -35,7 +35,15 @@ case "$*" in
     *v2/auth/token*)
         jq -e '.identifier == "test-user" and .secret == "test-token"' "$TEST_DIR"/tmp.*/auth.json >/dev/null
         [ "${FAIL_AUTH:-false}" != true ] || exit 1
-        printf '{"access_token":"test-access-token"}'
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = -o ]; then
+                shift
+                printf '{"access_token":"test-access-token"}' > "$1"
+                break
+            fi
+            shift
+        done
+        printf '%s' "${AUTH_STATUS:-200}"
         ;;
     *v2/namespaces/*)
         case "$*" in
@@ -89,6 +97,25 @@ if grep -Fq 'test-token' "$test_dir/docker.log" "$test_dir/curl.log" "$test_dir/
     echo "Token leaked into command arguments or output" >&2
     exit 1
 fi
+
+: > "$test_dir/docker.log"
+DOCKERHUB_USERNAME=' test-user ' DOCKERHUB_TOKEN=' test-token ' \
+    sh "$publish" local/image:test > "$test_dir/whitespace" 2>&1
+grep -Fq 'DOCKERHUB_USERNAME 首尾包含空白字符' "$test_dir/whitespace"
+grep -Fq 'DOCKERHUB_TOKEN 首尾包含空白字符' "$test_dir/whitespace"
+grep -Fxq 'push test-user/aria2ng:latest' "$test_dir/docker.log" && exit 1
+grep -Fxq 'push clonewolf/aria2ng:latest' "$test_dir/docker.log"
+
+test_token=$(printf '\n test-token \rX')
+test_token=${test_token%X}
+DOCKERHUB_TOKEN=$test_token sh "$publish" local/image:test > "$test_dir/whitespace" 2>&1
+grep -Fq 'DOCKERHUB_TOKEN 首尾包含空白字符' "$test_dir/whitespace"
+unset test_token
+
+: > "$test_dir/docker.log"
+if DOCKERHUB_TOKEN='invalid token' sh "$publish" local/image:test > "$test_dir/error" 2>&1; then exit 1; fi
+grep -Fq 'DOCKERHUB_TOKEN 不能为空或包含内部空白字符' "$test_dir/error"
+if grep -Eq '^(login|push) ' "$test_dir/docker.log"; then exit 1; fi
 
 : > "$test_dir/docker.log"
 : > "$test_dir/curl.log"
@@ -177,11 +204,16 @@ if grep -Fq 'v2/namespaces/test-user/repositories/aria2ng' "$test_dir/curl.log" 
 
 : > "$test_dir/docker.log"
 if FAIL_AUTH=true sh "$publish" local/image:test > "$test_dir/error" 2>&1; then exit 1; fi
-grep -Fq 'Docker Hub API 认证失败，未推送镜像' "$test_dir/error"
+grep -Fq '无法连接 Docker Hub API，未推送镜像' "$test_dir/error"
 if grep -Fq 'push ' "$test_dir/docker.log"; then
     echo "API authentication failure must stop publication" >&2
     exit 1
 fi
+
+: > "$test_dir/docker.log"
+if AUTH_STATUS=401 sh "$publish" local/image:test > "$test_dir/error" 2>&1; then exit 1; fi
+grep -Fq 'Docker Hub API 认证失败（HTTP 401）' "$test_dir/error"
+if grep -Fq 'push ' "$test_dir/docker.log"; then exit 1; fi
 
 if FAIL_DESCRIPTION=true sh "$publish" local/image:test > "$test_dir/error" 2>&1; then exit 1; fi
 grep -Fq '镜像已推送，但 Docker Hub 简介更新失败' "$test_dir/error"
