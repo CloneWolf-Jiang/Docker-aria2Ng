@@ -5,7 +5,6 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 image=${1:-$(sh "$script_dir/build.sh" --print-image-name)}
 expected_tag=${2:-}
 result_file=${3:-}
-repository=${DOCKERHUB_REPOSITORY:-clonewolf/aria2ng}
 
 if [ "$#" -gt 3 ]; then
     echo "❌ 用法：sh publish.sh [本地镜像名 [预期版本标签 [结果文件]]]" >&2
@@ -36,6 +35,7 @@ for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
         DOCKERHUB_TOKEN) DOCKERHUB_TOKEN=$normalized; export DOCKERHUB_TOKEN ;;
     esac
 done
+repository=${DOCKERHUB_REPOSITORY:-$DOCKERHUB_USERNAME/aria2ng}
 if ! printf '%s\n' "$repository" | grep -Eq '^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$'; then
     echo "❌ Docker Hub 仓库名无效：$repository（需要 namespace/repository）" >&2
     exit 1
@@ -85,62 +85,6 @@ if ! jq -er '.access_token | select(type == "string" and length > 0) | "Authoriz
     "$temp_dir/token.json" > "$temp_dir/auth-header"; then
     echo "❌ Docker Hub API 未返回有效令牌，未推送镜像。" >&2
     exit 1
-fi
-
-check_repository() {
-    checked_repository=$1
-    namespace=${checked_repository%%/*}
-    name=${checked_repository#*/}
-    if ! http_status=$(curl -sS -o "$temp_dir/repository.json" -w '%{http_code}' \
-        -H "@$temp_dir/auth-header" \
-        "https://hub.docker.com/v2/namespaces/$namespace/repositories/$name"); then
-        echo "❌ 无法检查 Docker Hub 仓库 $checked_repository；未推送镜像。" >&2
-        return 2
-    fi
-    case "$http_status" in
-        200)
-            if ! can_write=$(jq -er '.permissions.write | if type == "boolean" then tostring else error("missing write permission") end' \
-                "$temp_dir/repository.json"); then
-                echo "❌ Docker Hub 未返回有效的 $checked_repository 写入权限；未推送镜像。" >&2
-                return 2
-            fi
-            [ "$can_write" = true ] && return 0
-            return 1
-            ;;
-        403|404) return 1 ;;
-        *)
-            echo "❌ 检查 Docker Hub 仓库 $checked_repository 失败（HTTP $http_status）；未推送镜像。" >&2
-            return 2
-            ;;
-    esac
-}
-
-if check_repository "$repository"; then
-    :
-else
-    check_status=$?
-    if [ "$check_status" -ne 1 ]; then
-        exit 1
-    fi
-    if [ "$repository" != clonewolf/aria2ng ]; then
-        echo "❌ 仓库 $repository 不存在或无写入权限；未推送镜像。" >&2
-        exit 1
-    fi
-    fallback_repository=$DOCKERHUB_USERNAME/aria2ng
-    if ! printf '%s\n' "$fallback_repository" | grep -Eq '^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$'; then
-        echo "❌ 备用仓库名无效：$fallback_repository；未推送镜像。" >&2
-        exit 1
-    fi
-    echo "⚠️ $repository 不存在或无写入权限，尝试备用仓库 $fallback_repository。" >&2
-    if check_repository "$fallback_repository"; then
-        repository=$fallback_repository
-    else
-        check_status=$?
-        if [ "$check_status" -eq 1 ]; then
-            echo "❌ 备用仓库 $fallback_repository 不存在或无写入权限；未推送镜像。" >&2
-        fi
-        exit 1
-    fi
 fi
 
 jq -n --arg repository "$repository" --rawfile full_description "$script_dir/dockerhub-description.md" \
