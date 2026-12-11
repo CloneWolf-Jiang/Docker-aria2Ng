@@ -78,7 +78,7 @@ docker run -d --name aria2ng \
 
 镜像名称统一在 `build.sh` 的 `IMAGE_NAME` 中设置，可用 `sh /Docker-aria2Ng/Dockerfile/build.sh --print-image-name` 查看。Actions 和集成测试默认读取该名称；修改后运行容器时也应使用新名称。
 
-在 GitHub Actions 中手动运行“构建镜像”，成功后按 Aria2 和 AriaNg 版本创建 Release（例如 `aria2-1.37.0-ariang-1.3.15`），附带 Linux amd64 镜像压缩包。两个版本均相同时会覆盖已有 Release 的镜像附件和说明；构建源码提交记录在 Release 说明中。工作流会检查镜像中的 Aria2 版本和 AriaNg 文件与查询到的官方最新版一致，不一致时停止发布。下载后运行 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像，再按上述命令启动。
+在 GitHub Actions 中手动运行“构建镜像”，成功后按 Aria2 和 AriaNg 版本创建 Release（例如 `aria2-1.37.0-ariang-1.3.15`），附带 Linux amd64 镜像压缩包。两个版本均相同时会覆盖已有 Release 的镜像附件和说明；Release 说明包含构建源码提交、镜像内的 miniupnpc 软件包版本和本地构建命令。工作流会检查镜像中的 Aria2 版本和 AriaNg 文件与查询到的官方最新版一致，不一致时停止发布。下载后运行 `docker load -i aria2ng-linux-amd64.tar.gz` 导入镜像，再按上述命令启动。
 
 Actions 使用仓库 Secret `UPSTREAM_GITHUB_TOKEN` 读取上游公开版本；发布 Release 仍使用 Actions 自带的 `GITHUB_TOKEN`。
 
